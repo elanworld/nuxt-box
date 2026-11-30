@@ -34,6 +34,12 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
     }
   }
 
+  function openFocus(task: StartableTask) {
+    if (task.status !== 'doing' || saving.value) return
+    actionError.value = ''
+    setCadenceTarget({ id: task.id, title: task.title })
+  }
+
   function closeCadence() {
     clearCadenceTarget()
   }
@@ -43,6 +49,7 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
     actionError,
     saving,
     openStartModal,
+    openFocus,
     closeCadence,
   }
 }

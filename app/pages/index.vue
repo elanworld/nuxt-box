@@ -51,6 +51,7 @@ const {
   actionError: startError,
   saving: startSaving,
   openStartModal,
+  openFocus,
   closeCadence,
 } = useTaskStartFlow(loadTasks)
 
@@ -212,9 +213,18 @@ watch(activeTab, () => loadTasks(), { immediate: true })
               v-if="tomatoEnabled && task.status === 'todo'"
               type="button"
               class="tab start"
+              :disabled="startSaving"
               @click="openStartModal(task)"
             >
               开始
+            </button>
+            <button
+              v-else-if="tomatoEnabled && task.status === 'doing'"
+              type="button"
+              class="tab start"
+              @click="openFocus(task)"
+            >
+              专注
             </button>
             <button type="button" class="tab" @click="copyTask(task)">复制</button>
             <span v-if="copyFeedback?.taskId === task.id" class="meta" role="status">

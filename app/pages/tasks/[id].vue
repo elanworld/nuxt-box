@@ -56,6 +56,7 @@ const {
   actionError: startError,
   saving: startSaving,
   openStartModal,
+  openFocus,
   closeCadence,
 } = useTaskStartFlow(refresh)
 
@@ -204,6 +205,15 @@ async function confirmDelete() {
           @click="openStartModal(data.task)"
         >
           开始
+        </button>
+        <button
+          v-else-if="tomatoEnabled && !editing && data.task.status === 'doing'"
+          type="button"
+          class="btn primary"
+          :disabled="saving"
+          @click="openFocus(data.task)"
+        >
+          专注
         </button>
         <button v-if="!editing" type="button" class="btn" :disabled="saving" @click="startEdit">编辑</button>
         <label v-if="!editing" class="quick-status">
