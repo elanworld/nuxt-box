@@ -1,6 +1,14 @@
 <script setup lang="ts">
-import { statusLabel, formatTaskTime, taskStatusOptions } from '../composables/useTaskLabels'
+import {
+  statusLabel,
+  formatTaskTime,
+  taskStatusOptions,
+  taskPriorityOptions,
+  priorityLabel,
+} from '../composables/useTaskLabels'
 import { useTaskWriter } from '../composables/useTaskWriter'
+import { useTomatoEnabled } from '../composables/useTomatoEnabled'
+import { useTaskStartFlow } from '../composables/useTaskStartFlow'
 
 type TaskRow = {
   id: string
@@ -8,6 +16,7 @@ type TaskRow = {
   description: string | null
   tags: string[]
   status: string
+  priority: string
   createdAt: string
   updatedAt: string
 }
@@ -30,10 +39,20 @@ const createDescription = ref('')
 const createTags = ref<string[]>([])
 const createTagDraft = ref('')
 const createStatus = ref<(typeof taskStatusOptions)[number]['value']>('todo')
+const createPriority = ref<(typeof taskPriorityOptions)[number]['value']>('medium')
 const createMessage = ref('任务已创建')
 
+const { enabled: tomatoEnabled } = useTomatoEnabled()
 const { createTask, saving, actionError } = useTaskWriter()
 const requestFetch = useRequestFetch()
+
+const {
+  cadenceTarget,
+  actionError: startError,
+  saving: startSaving,
+  openStartModal,
+  closeCadence,
+} = useTaskStartFlow(loadTasks)
 
 async function loadTasks() {
   loading.value = true
@@ -44,6 +63,7 @@ async function loadTasks() {
     })
     tasks.value = rows.map((row) => ({
       ...row,
+      priority: row.priority ?? 'medium',
       createdAt: formatTaskTime(row.createdAt),
       updatedAt: formatTaskTime(row.updatedAt),
     }))
@@ -69,6 +89,7 @@ async function submitCreate() {
       description: createDescription.value.trim() || null,
       tags: [...createTags.value, createTagDraft.value.trim()].filter(Boolean),
       status: createStatus.value,
+      priority: createPriority.value,
       message: createMessage.value.trim() || '任务已创建',
     })
     createTitle.value = ''
@@ -76,6 +97,7 @@ async function submitCreate() {
     createTags.value = []
     createTagDraft.value = ''
     createStatus.value = 'todo'
+    createPriority.value = 'medium'
     createMessage.value = '任务已创建'
     showCreate.value = false
     if (activeTab.value === newTaskTab || activeTab.value === 'all') {
@@ -143,6 +165,14 @@ watch(activeTab, () => loadTasks(), { immediate: true })
         </select>
       </label>
       <label class="field">
+        <span>重要等级</span>
+        <select v-model="createPriority">
+          <option v-for="opt in taskPriorityOptions" :key="opt.value" :value="opt.value">
+            {{ opt.label }}
+          </option>
+        </select>
+      </label>
+      <label class="field">
         <span>首条进展说明</span>
         <input v-model="createMessage" type="text" placeholder="默认：任务已创建" />
       </label>
@@ -158,9 +188,10 @@ watch(activeTab, () => loadTasks(), { immediate: true })
 
     <ul v-else class="task-list">
       <li v-for="task in tasks" :key="task.id">
-        <article class="task-card">
+        <article class="task-card" :data-priority="task.priority || 'medium'">
           <div class="row">
             <h2><NuxtLink :to="`/tasks/${task.id}`">{{ task.title }}</NuxtLink></h2>
+            <span class="priority-pill">{{ priorityLabel(task.priority) }}</span>
             <span class="badge" :data-status="task.status">{{ statusLabel(task.status) }}</span>
           </div>
           <p class="desc">{{ task.description || '暂无描述' }}</p>
@@ -169,6 +200,14 @@ watch(activeTab, () => loadTasks(), { immediate: true })
           </ul>
           <div class="task-footer">
             <p class="meta">更新于 {{ task.updatedAt }}</p>
+            <button
+              v-if="tomatoEnabled && task.status === 'todo'"
+              type="button"
+              class="tab start"
+              @click="openStartModal(task)"
+            >
+              开始
+            </button>
             <button type="button" class="tab" @click="copyTask(task)">复制</button>
             <span v-if="copyFeedback?.taskId === task.id" class="meta" role="status">
               {{ copyFeedback.message }}
@@ -177,6 +216,15 @@ watch(activeTab, () => loadTasks(), { immediate: true })
         </article>
       </li>
     </ul>
+
+    <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
+
+    <EmbeddedCadencePanel
+      v-if="tomatoEnabled && cadenceTarget"
+      :library-task-id="cadenceTarget.id"
+      :library-task-title="cadenceTarget.title"
+      @close="closeCadence"
+    />
   </section>
 </template>
 
@@ -290,6 +338,29 @@ watch(activeTab, () => loadTasks(), { immediate: true })
 
 .task-card:hover {
   border-color: var(--accent);
+}
+
+.task-card[data-priority='low'] {
+  border-left: 3px solid var(--muted);
+}
+
+.task-card[data-priority='high'] {
+  border-left: 3px solid var(--priority-high);
+}
+
+.row {
+  align-items: center;
+}
+
+.priority-pill {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-right: 0.35rem;
+}
+
+.tab.start {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .row {

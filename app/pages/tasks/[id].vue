@@ -1,6 +1,15 @@
 <script setup lang="ts">
-import { statusLabel, formatTaskTime, taskStatusOptions } from '../../composables/useTaskLabels'
+import {
+  statusLabel,
+  formatTaskTime,
+  taskStatusOptions,
+  taskPriorityOptions,
+  priorityLabel,
+} from '../../composables/useTaskLabels'
 import { useTaskWriter } from '../../composables/useTaskWriter'
+import { useTomatoEnabled } from '../../composables/useTomatoEnabled'
+import { useTaskStartFlow } from '../../composables/useTaskStartFlow'
+import { markShadowTaskCompleted } from '../../composables/useLibraryCadenceLinks'
 
 const route = useRoute()
 const taskId = computed(() => String(route.params.id))
@@ -12,6 +21,7 @@ type TaskDetail = {
     description: string | null
     tags: string[]
     status: string
+    priority: string
     createdAt: string
     updatedAt: string
   }
@@ -35,9 +45,19 @@ const editDescription = ref('')
 const editTags = ref<string[]>([])
 const editTagDraft = ref('')
 const editStatus = ref('todo')
+const editPriority = ref('medium')
 const editMessage = ref('')
 
+const { enabled: tomatoEnabled } = useTomatoEnabled()
 const { updateTask, removeTask, saving, actionError } = useTaskWriter()
+
+const {
+  cadenceTarget,
+  actionError: startError,
+  saving: startSaving,
+  openStartModal,
+  closeCadence,
+} = useTaskStartFlow(refresh)
 
 watch(
   data,
@@ -48,6 +68,7 @@ watch(
     editTags.value = [...value.task.tags]
     editTagDraft.value = ''
     editStatus.value = value.task.status
+    editPriority.value = value.task.priority ?? 'medium'
     editMessage.value = ''
   },
   { immediate: true },
@@ -62,6 +83,7 @@ function startEdit() {
     editTags.value = [...data.value.task.tags]
     editTagDraft.value = ''
     editStatus.value = data.value.task.status
+    editPriority.value = data.value.task.priority ?? 'medium'
     editMessage.value = ''
   }
 }
@@ -84,9 +106,13 @@ async function submitEdit() {
       title,
       description: editDescription.value.trim() || null,
       status: editStatus.value,
+      priority: editPriority.value,
       tags: [...editTags.value, editTagDraft.value.trim()].filter(Boolean),
       message,
     })
+    if (editStatus.value === 'done') {
+      await markShadowTaskCompleted(taskId.value)
+    }
     editing.value = false
     await refresh()
   } catch (e) {
@@ -109,6 +135,9 @@ async function changeStatus(event: Event) {
       status,
       message: `状态更新为：${statusLabel(status)}`,
     })
+    if (status === 'done') {
+      await markShadowTaskCompleted(task.id)
+    }
     await refresh()
   } catch (e) {
     select.value = task.status
@@ -145,7 +174,10 @@ async function confirmDelete() {
     <template v-else-if="data">
       <header class="head">
         <h1>{{ data.task.title }}</h1>
-        <span class="badge" :data-status="data.task.status">{{ statusLabel(data.task.status) }}</span>
+        <p class="head-badges">
+          <span class="badge priority">重要：{{ priorityLabel(data.task.priority) }}</span>
+          <span class="badge" :data-status="data.task.status">{{ statusLabel(data.task.status) }}</span>
+        </p>
       </header>
       <p v-if="data.task.description" class="desc">{{ data.task.description }}</p>
       <p v-if="data.task.tags.length" class="tags">
@@ -156,6 +188,15 @@ async function confirmDelete() {
       </p>
 
       <div class="actions">
+        <button
+          v-if="tomatoEnabled && !editing && data.task.status === 'todo'"
+          type="button"
+          class="btn primary"
+          :disabled="saving || startSaving"
+          @click="openStartModal(data.task)"
+        >
+          开始
+        </button>
         <button v-if="!editing" type="button" class="btn" :disabled="saving" @click="startEdit">编辑</button>
         <label v-if="!editing" class="quick-status">
           <span>状态</span>
@@ -188,6 +229,14 @@ async function confirmDelete() {
           </select>
         </label>
         <label class="field">
+          <span>重要等级</span>
+          <select v-model="editPriority">
+            <option v-for="opt in taskPriorityOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
+        </label>
+        <label class="field">
           <span>本次进展说明（必填）</span>
           <input v-model="editMessage" type="text" placeholder="记录本次修改原因或进展" required />
         </label>
@@ -206,11 +255,22 @@ async function confirmDelete() {
         <li v-for="item in data.updates" :key="item.id">
           <time>{{ formatTaskTime(item.createdAt) }}</time>
           <p class="msg">{{ item.message }}</p>
-          <p v-if="item.status" class="status-note">状态：{{ statusLabel(item.status) }}</p>
+          <p v-if="item.status" class="status-note" :data-status="item.status">
+            状态：{{ statusLabel(item.status) }}
+          </p>
         </li>
       </ol>
     </template>
     <button type="button" class="btn refresh" @click="refresh()">刷新</button>
+
+    <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
+
+    <EmbeddedCadencePanel
+      v-if="tomatoEnabled && cadenceTarget"
+      :library-task-id="cadenceTarget.id"
+      :library-task-title="cadenceTarget.title"
+      @close="closeCadence"
+    />
   </section>
 </template>
 
@@ -238,11 +298,28 @@ h1 {
   font-size: 1.25rem;
 }
 
+.head-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0;
+  align-items: center;
+}
+
 .badge {
   font-size: 0.75rem;
   padding: 0.15rem 0.5rem;
   border-radius: 999px;
   border: 1px solid var(--border);
+}
+
+.badge.priority {
+  color: var(--muted);
+}
+
+.btn.primary {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .desc {

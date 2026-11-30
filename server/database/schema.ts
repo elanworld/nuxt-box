@@ -3,6 +3,9 @@ import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core'
 export const taskStatuses = ['todo', 'doing', 'done', 'cancelled'] as const
 export type TaskStatus = (typeof taskStatuses)[number]
 
+export const taskPriorities = ['low', 'medium', 'high'] as const
+export type TaskPriority = (typeof taskPriorities)[number]
+
 export const tasks = sqliteTable(
   'tasks',
   {
@@ -11,6 +14,7 @@ export const tasks = sqliteTable(
     description: text('description'),
     tags: text('tags', { mode: 'json' }).$type<string[]>().notNull().default([]),
     status: text('status').notNull().default('todo'),
+    priority: text('priority').notNull().default('medium'),
     createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
     updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
   },

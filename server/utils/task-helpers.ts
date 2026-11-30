@@ -1,11 +1,15 @@
 import { createError, type H3Event } from 'h3'
 import { and, eq, desc, inArray, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
-import { tasks, taskUpdates, taskStatuses, type TaskStatus } from '../database/schema'
+import { tasks, taskUpdates, taskStatuses, taskPriorities, type TaskStatus, type TaskPriority } from '../database/schema'
 import { useSqliteDb } from './db'
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === 'string' && (taskStatuses as readonly string[]).includes(value)
+}
+
+export function isTaskPriority(value: unknown): value is TaskPriority {
+  return typeof value === 'string' && (taskPriorities as readonly string[]).includes(value)
 }
 
 export function normalizeTaskTags(value: unknown): string[] | undefined {
@@ -60,6 +64,7 @@ export async function createTask(
     title: string
     description?: string | null
     status?: TaskStatus
+    priority?: TaskPriority
     message?: string
     tags?: string[]
   },
@@ -68,6 +73,10 @@ export async function createTask(
   const now = new Date()
   const id = nanoid()
   const status = input.status ?? 'todo'
+  const priority = input.priority ?? 'medium'
+  if (!isTaskPriority(priority)) {
+    throw createError({ statusCode: 400, statusMessage: 'invalid priority' })
+  }
   const title = input.title.trim()
   if (!title) {
     throw createError({ statusCode: 400, statusMessage: 'title is required' })
@@ -78,6 +87,7 @@ export async function createTask(
     title,
     description: input.description?.trim() || null,
     status,
+    priority,
     tags: input.tags ?? [],
     createdAt: now,
     updatedAt: now,
@@ -98,7 +108,14 @@ export async function createTask(
 export async function updateTask(
   event: H3Event,
   taskId: string,
-  input: { status?: TaskStatus; message: string; title?: string; description?: string | null; tags?: string[] },
+  input: {
+    status?: TaskStatus
+    priority?: TaskPriority
+    message: string
+    title?: string
+    description?: string | null
+    tags?: string[]
+  },
 ) {
   const db = useSqliteDb(event)
   const now = new Date()
@@ -128,6 +145,12 @@ export async function updateTask(
   }
   if (input.status !== undefined) {
     patch.status = input.status
+  }
+  if (input.priority !== undefined) {
+    if (!isTaskPriority(input.priority)) {
+      throw createError({ statusCode: 400, statusMessage: 'invalid priority' })
+    }
+    patch.priority = input.priority
   }
 
   await db.update(tasks).set(patch).where(eq(tasks.id, taskId))
