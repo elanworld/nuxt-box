@@ -24,7 +24,7 @@ export async function listTasks(event: H3Event, statusFilter?: TaskStatus | 'act
   const db = useSqliteDb(event)
   let statusClause
   if (statusFilter === 'active' || statusFilter === undefined) {
-    statusClause = inArray(tasks.status, ['todo', 'doing'])
+    statusClause = inArray(tasks.status, ['todo', 'doing', 'paused'])
   } else if (statusFilter === 'all') {
     statusClause = undefined
   } else {

@@ -8,6 +8,7 @@ export interface UseFocusTimerOptions {
   enableKeyboardShortcuts?: boolean;
   isShortcutActive?: () => boolean;
   onPhaseComplete?: (payload: { mode: TimerMode; durationMinutes: number; recorded: boolean }) => void;
+  onTimerStart?: (mode: TimerMode) => void;
   onDurationsChange?: (durations: TimerDurations) => void;
 }
 
@@ -54,6 +55,7 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
 
   const start = () => {
     if (typeof window === 'undefined' || isRunning.value) return;
+    options.onTimerStart?.(mode.value);
     isRunning.value = true;
     stopInterval();
     intervalId = window.setInterval(() => {

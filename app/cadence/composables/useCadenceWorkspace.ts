@@ -15,6 +15,11 @@ import {
 } from '../services/cadenceRepository';
 import { useAmbientSound } from './useAmbientSound';
 import { useFocusTimer } from './useFocusTimer';
+import {
+  flashDocumentTitle,
+  notifyPhaseComplete,
+  prepareNotificationsOnFirstStart,
+} from '../utils/phaseAlerts';
 
 export interface FocusRoundCompletePayload {
   mode: TimerMode;
@@ -22,6 +27,12 @@ export interface FocusRoundCompletePayload {
   completedRounds: number;
   tomatoTaskId: string | null;
 }
+
+export type LibraryEnterPausedPayload = {
+  recordedRound: boolean;
+  completedRounds?: number;
+  durationMinutes?: number;
+};
 
 export interface UseCadenceWorkspaceOptions {
   initialSection?: NavSection;
@@ -32,6 +43,8 @@ export interface UseCadenceWorkspaceOptions {
   enableKeyboardShortcuts?: boolean;
   initialActiveTaskId?: string | null;
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
+  onLibraryFocusStart?: () => void | Promise<void>;
+  onLibraryEnterPaused?: (payload: LibraryEnterPausedPayload) => void | Promise<void>;
 }
 
 export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
@@ -93,6 +106,20 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
     };
   });
 
+  const syncLibraryPause = async (
+    completedFocus: boolean,
+    recordedRound: boolean,
+    completedRounds?: number,
+    durationMinutes?: number
+  ) => {
+    if (!completedFocus || !options.onLibraryEnterPaused) return;
+    await options.onLibraryEnterPaused({
+      recordedRound,
+      completedRounds,
+      durationMinutes,
+    });
+  };
+
   const timer = useFocusTimer({
     enableDocumentTitle: options.enableDocumentTitle ?? true,
     enableKeyboardShortcuts: options.enableKeyboardShortcuts ?? true,
@@ -100,8 +127,18 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
     onDurationsChange: (nextDurations: TimerDurations) => {
       void repository.saveDurations(nextDurations);
     },
+    onTimerStart: (startedMode) => {
+      if (startedMode === 'focus') {
+        ambientSound.wakeAudioForTimer();
+        void prepareNotificationsOnFirstStart();
+        void options.onLibraryFocusStart?.();
+      }
+    },
     onPhaseComplete: async ({ mode, durationMinutes, recorded }) => {
       ambientSound.playCompletionChime();
+      notifyPhaseComplete(mode);
+      const alertTitle = mode === 'focus' ? '专注结束，该休息了' : '休息结束，可以继续专注';
+      flashDocumentTitle(alertTitle);
 
       if (recorded) {
         const currentTask = activeTask.value;
@@ -120,13 +157,10 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
             t.id === currentTask.id ? { ...t, completedRounds: nextRounds } : t
           );
           await repository.updateTask(currentTask.id, { completedRounds: nextRounds });
-          await options.onFocusRoundComplete?.({
-            mode,
-            durationMinutes,
-            completedRounds: nextRounds,
-            tomatoTaskId: currentTask.id,
-          });
+          await syncLibraryPause(true, true, nextRounds, durationMinutes);
         }
+      } else if (mode === 'focus') {
+        await syncLibraryPause(true, false, undefined, durationMinutes);
       }
 
       showNotice(
@@ -136,6 +170,14 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
       );
     },
   });
+
+  const setTimerMode = (nextMode: TimerMode) => {
+    const wasFocus = timer.mode.value === 'focus';
+    timer.setMode(nextMode);
+    if (wasFocus && nextMode !== 'focus') {
+      void syncLibraryPause(true, false);
+    }
+  };
 
   const applyThemeToDom = (mode: ThemeMode) => {
     if (!manageDocumentTheme || typeof document === 'undefined') return;
@@ -238,5 +280,6 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
     selectTaskForFocus,
     clearSessions,
     dismissNotice,
+    setTimerMode,
   };
 }

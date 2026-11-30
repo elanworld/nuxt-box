@@ -207,7 +207,7 @@ async function confirmDelete() {
           开始
         </button>
         <button
-          v-else-if="tomatoEnabled && !editing && data.task.status === 'doing'"
+          v-else-if="tomatoEnabled && !editing && (data.task.status === 'doing' || data.task.status === 'paused')"
           type="button"
           class="btn primary"
           :disabled="saving"

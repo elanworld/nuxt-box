@@ -290,6 +290,10 @@ export class AmbientSoundEngine {
     this.masterGain = null;
   }
 
+  public wakeAudioContext(): void {
+    this.ensureContext();
+  }
+
   public playCompletionChime(): void {
     try {
       const ctx = this.ensureContext();

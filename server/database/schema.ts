@@ -1,6 +1,6 @@
 import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core'
 
-export const taskStatuses = ['todo', 'doing', 'done', 'cancelled'] as const
+export const taskStatuses = ['todo', 'doing', 'paused', 'done', 'cancelled'] as const
 export type TaskStatus = (typeof taskStatuses)[number]
 
 export const taskPriorities = ['low', 'medium', 'high'] as const

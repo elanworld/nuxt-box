@@ -34,6 +34,10 @@ export interface CadenceWorkspaceProps {
   embedded?: boolean;
   focusOnly?: boolean;
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
+  onLibraryFocusStart?: () => void | Promise<void>;
+  onLibraryEnterPaused?: (
+    payload: import('../composables/useCadenceWorkspace').LibraryEnterPausedPayload
+  ) => void | Promise<void>;
 }
 
 const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
@@ -50,6 +54,8 @@ const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
   embedded: false,
   focusOnly: false,
   onFocusRoundComplete: undefined,
+  onLibraryFocusStart: undefined,
+  onLibraryEnterPaused: undefined,
 });
 
 const SECTION_LABELS: Record<NavSection, string> = {
@@ -86,6 +92,7 @@ const {
   selectTaskForFocus,
   clearSessions,
   dismissNotice,
+  setTimerMode,
 } = useCadenceWorkspace({
   initialSection: props.focusOnly ? 'timer' : props.initialSection,
   storagePrefix: props.storagePrefix,
@@ -95,6 +102,8 @@ const {
   enableKeyboardShortcuts: props.enableKeyboardShortcuts,
   initialActiveTaskId: props.initialActiveTaskId,
   onFocusRoundComplete: props.onFocusRoundComplete,
+  onLibraryFocusStart: props.onLibraryFocusStart,
+  onLibraryEnterPaused: props.onLibraryEnterPaused,
 });
 
 const navigateTo = (target: NavSection) => {
@@ -312,7 +321,7 @@ const handleQuickNewTask = async () => {
           :pending-tasks="pendingTasks"
           :sound-channels="ambientSound.channels.value"
           :is-master-muted="ambientSound.isMasterMuted.value"
-          @mode-change="timer.setMode"
+          @mode-change="setTimerMode"
           @toggle-run="timer.toggleRun"
           @reset="timer.reset"
           @skip="timer.skip"

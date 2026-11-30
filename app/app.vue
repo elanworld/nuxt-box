@@ -54,6 +54,7 @@ function onToggleTomato(event: Event) {
   --accent: #3b9eff;
   --todo: #f0b429;
   --doing: #3b9eff;
+  --paused: #c084fc;
   --done: #3dd68c;
   --cancelled: #9aa5b1;
   --priority-high: #f0b429;
@@ -181,6 +182,9 @@ a {
 .badge[data-status='doing'] {
   color: var(--doing);
 }
+.badge[data-status='paused'] {
+  color: var(--paused);
+}
 .badge[data-status='done'] {
   color: var(--done);
 }
@@ -193,6 +197,9 @@ a {
 }
 .status-note[data-status='doing'] {
   color: var(--doing);
+}
+.status-note[data-status='paused'] {
+  color: var(--paused);
 }
 .status-note[data-status='done'] {
   color: var(--done);

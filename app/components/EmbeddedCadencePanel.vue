@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import CadenceWorkspace from '../cadence/components/CadenceWorkspace.vue'
-import type { FocusRoundCompletePayload } from '../cadence/composables/useCadenceWorkspace'
+import type { LibraryEnterPausedPayload } from '../cadence/composables/useCadenceWorkspace'
 import { ensureShadowTask } from '../composables/useLibraryCadenceLinks'
 import { useTaskWriter } from '../composables/useTaskWriter'
 
@@ -17,19 +17,42 @@ const { updateTask } = useTaskWriter()
 const ready = ref(false)
 const tomatoTaskId = ref<string | null>(null)
 
+const PAUSE_DEDUPE_MS = 2000
+let lastPauseWriteMs = 0
+
 onMounted(async () => {
   tomatoTaskId.value = await ensureShadowTask(props.libraryTaskId, props.libraryTaskTitle)
   ready.value = true
 })
 
-async function onFocusRoundComplete(payload: FocusRoundCompletePayload) {
-  if (payload.mode !== 'focus') return
+async function onLibraryFocusStart() {
   try {
     await updateTask(props.libraryTaskId, {
-      message: `完成第 ${payload.completedRounds} 轮专注（${payload.durationMinutes} 分钟）`,
+      status: 'doing',
+      message: '开始专注',
     })
   } catch (e) {
-    console.error('Failed to sync focus round to task library', e)
+    console.error('Failed to sync focus start to task library', e)
+  }
+}
+
+async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
+  const now = Date.now()
+  if (now - lastPauseWriteMs < PAUSE_DEDUPE_MS) return
+  lastPauseWriteMs = now
+
+  let message = '暂停'
+  if (payload.recordedRound && payload.completedRounds != null && payload.durationMinutes != null) {
+    message = `完成第 ${payload.completedRounds} 轮专注（${payload.durationMinutes} 分钟），暂停`
+  }
+
+  try {
+    await updateTask(props.libraryTaskId, {
+      status: 'paused',
+      message,
+    })
+  } catch (e) {
+    console.error('Failed to sync pause to task library', e)
   }
 }
 </script>
@@ -55,7 +78,8 @@ async function onFocusRoundComplete(payload: FocusRoundCompletePayload) {
         hide-quick-new-task
         hide-task-add-form
         focus-only
-        :on-focus-round-complete="onFocusRoundComplete"
+        :on-library-focus-start="onLibraryFocusStart"
+        :on-library-enter-paused="onLibraryEnterPaused"
       />
       <p v-else class="state">正在准备节律工作台…</p>
     </ClientOnly>

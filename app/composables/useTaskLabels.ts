@@ -1,6 +1,7 @@
 export const taskStatusOptions = [
   { value: 'todo', label: '待办' },
   { value: 'doing', label: '进行中' },
+  { value: 'paused', label: '暂停' },
   { value: 'done', label: '已完成' },
   { value: 'cancelled', label: '已取消' },
 ] as const

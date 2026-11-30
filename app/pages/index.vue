@@ -84,7 +84,9 @@ async function submitCreate() {
   }
   saving.value = true
   try {
-    const newTaskTab = ({ todo: 'active', doing: 'active', done: 'done', cancelled: 'all' } as const)[createStatus.value]
+    const newTaskTab = (
+      { todo: 'active', doing: 'active', paused: 'active', done: 'done', cancelled: 'all' } as const
+    )[createStatus.value]
     await createTask({
       title,
       description: createDescription.value.trim() || null,
@@ -219,7 +221,7 @@ watch(activeTab, () => loadTasks(), { immediate: true })
               开始
             </button>
             <button
-              v-else-if="tomatoEnabled && task.status === 'doing'"
+              v-else-if="tomatoEnabled && (task.status === 'doing' || task.status === 'paused')"
               type="button"
               class="tab start"
               @click="openFocus(task)"
@@ -400,6 +402,9 @@ h2 {
 }
 .badge[data-status='doing'] {
   color: var(--doing);
+}
+.badge[data-status='paused'] {
+  color: var(--paused);
 }
 .badge[data-status='done'] {
   color: var(--done);

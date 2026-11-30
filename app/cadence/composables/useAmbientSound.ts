@@ -70,6 +70,10 @@ export function useAmbientSound() {
     });
   };
 
+  const wakeAudioForTimer = () => {
+    engine.wakeAudioContext();
+  };
+
   const playCompletionChime = () => {
     engine.playCompletionChime();
   };
@@ -86,6 +90,7 @@ export function useAmbientSound() {
     setChannelVolume,
     toggleMasterMute,
     applyPreset,
+    wakeAudioForTimer,
     playCompletionChime,
   };
 }
