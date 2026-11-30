@@ -71,7 +71,7 @@ async function main() {
     const { tasks } = await listRes.json()
     for (const t of tasks) {
       if (demoPatterns.some((p) => t.title.includes(p) || t.title === p)) {
-        await api('PATCH', `/api/bot/tasks/${t.id}`, {
+        await api('PATCH', `/api/tasks/${t.id}`, {
           status: 'cancelled',
           message: '清理：自动化测试记录（WORKER_SQLITE_SMOKE / smoke 等标识）',
         })
@@ -80,7 +80,7 @@ async function main() {
   }
 
   for (const spec of realTasks) {
-    await api('POST', '/api/bot/tasks', spec)
+    await api('POST', '/api/tasks', spec)
   }
   console.log('seed-production-tasks: ok')
 }

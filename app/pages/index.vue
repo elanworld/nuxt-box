@@ -127,6 +127,14 @@ watch(activeTab, () => loadTasks(), { immediate: true })
 
 <template>
   <section class="panel">
+    <EmbeddedCadencePanel
+      v-if="tomatoEnabled && cadenceTarget"
+      :library-task-id="cadenceTarget.id"
+      :library-task-title="cadenceTarget.title"
+      @close="closeCadence"
+    />
+
+    <template v-else>
     <div class="toolbar">
       <nav class="tabs" aria-label="任务筛选">
         <button
@@ -218,13 +226,7 @@ watch(activeTab, () => loadTasks(), { immediate: true })
     </ul>
 
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
-
-    <EmbeddedCadencePanel
-      v-if="tomatoEnabled && cadenceTarget"
-      :library-task-id="cadenceTarget.id"
-      :library-task-title="cadenceTarget.title"
-      @close="closeCadence"
-    />
+    </template>
   </section>
 </template>
 

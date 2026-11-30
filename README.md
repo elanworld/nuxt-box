@@ -12,8 +12,8 @@ Nuxt 4 + SQLite + Drizzle 任务库（从 `dolphins-web/task-library` 迁出）�
 
 ## 鉴权
 
-- **无应用内固定 Bot Token**。写接口 `POST/PATCH /api/bot/tasks/*` 依赖站点 **Gin/Quarkus 网关 admin** 下发的 `Authorization` 头或 `Authorization` Cookie（与登录一致）。
-- 生产由 nginx `auth_request` 保护整段 `/task-library/`（含 bot API）；勿再单独放开 `/task-library/api/bot/`。
+- 应用内**没有单独的 Bot Token**。写接口 `POST/PATCH/DELETE /api/tasks` 与读接口一样，身份由站点 **Gin/Quarkus 网关** 下发（`Authorization` 头或 Cookie）。
+- 生产由 nginx `auth_request` 保护整段 `/task-library/`；勿再单独放开 `/task-library/api/bot/`（公网仍对该路径返回 404）。
 
 ## 环境变量
 
@@ -27,7 +27,7 @@ Nuxt 4 + SQLite + Drizzle 任务库（从 `dolphins-web/task-library` 迁出）�
 
 - `GET /api/tasks?status=active|done|all|…`
 - `GET /api/tasks/:id`
-- `POST /api/bot/tasks` · `PATCH /api/bot/tasks/:id` · `DELETE /api/bot/tasks/:id`（需网关 admin 身份；页面同域请求会带上网关 Cookie）
+- `POST /api/tasks` · `PATCH /api/tasks/:id` · `DELETE /api/tasks/:id`（页面与管理脚本均走此路径）
 
 ## 本地开发与测试
 

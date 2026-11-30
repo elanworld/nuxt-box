@@ -39,7 +39,7 @@ async function waitReady() {
 async function run() {
   try {
     await waitReady()
-    const createRes = await fetch(`${base}/api/bot/tasks`, {
+    const createRes = await fetch(`${base}/api/tasks`, {
       method: 'POST',
       headers: writeHeaders,
       body: JSON.stringify({
@@ -52,7 +52,7 @@ async function run() {
       throw new Error(`create failed: ${createRes.status} ${await createRes.text()}`)
     }
     const { task } = await createRes.json()
-    const patchRes = await fetch(`${base}/api/bot/tasks/${task.id}`, {
+    const patchRes = await fetch(`${base}/api/tasks/${task.id}`, {
       method: 'PATCH',
       headers: writeHeaders,
       body: JSON.stringify({ status: 'done', message: 'Worker SQLite 历史写入' }),
@@ -65,7 +65,7 @@ async function run() {
     if (detail.updates.length < 2) {
       throw new Error('expected update history on worker sqlite runtime')
     }
-    const deleteRes = await fetch(`${base}/api/bot/tasks/${task.id}`, {
+    const deleteRes = await fetch(`${base}/api/tasks/${task.id}`, {
       method: 'DELETE',
       headers: writeHeaders,
     })

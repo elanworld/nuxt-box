@@ -38,10 +38,9 @@ async function onFocusRoundComplete(payload: FocusRoundCompletePayload) {
   <section class="cadence-panel">
     <header class="cadence-panel-head">
       <div>
-        <h2 class="cadence-panel-title">番茄节律 · {{ libraryTaskTitle }}</h2>
-        <p class="cadence-panel-meta">任务编号 {{ libraryTaskId }}</p>
+        <h2 class="cadence-panel-title">{{ libraryTaskTitle }}</h2>
       </div>
-      <button type="button" class="btn" @click="emit('close')">收起节律</button>
+      <button type="button" class="btn" @click="emit('close')">返回</button>
     </header>
     <ClientOnly>
       <CadenceWorkspace
@@ -55,6 +54,7 @@ async function onFocusRoundComplete(payload: FocusRoundCompletePayload) {
         :initial-active-task-id="tomatoTaskId"
         hide-quick-new-task
         hide-task-add-form
+        focus-only
         :on-focus-round-complete="onFocusRoundComplete"
       />
       <p v-else class="state">正在准备节律工作台…</p>
@@ -84,12 +84,6 @@ async function onFocusRoundComplete(payload: FocusRoundCompletePayload) {
 .cadence-panel-title {
   margin: 0;
   font-size: 1rem;
-}
-
-.cadence-panel-meta {
-  margin: 0.15rem 0 0;
-  font-size: 0.8rem;
-  color: var(--muted);
 }
 
 .btn {

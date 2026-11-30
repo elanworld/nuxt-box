@@ -165,6 +165,14 @@ async function confirmDelete() {
 
 <template>
   <section class="panel">
+    <EmbeddedCadencePanel
+      v-if="tomatoEnabled && cadenceTarget"
+      :library-task-id="cadenceTarget.id"
+      :library-task-title="cadenceTarget.title"
+      @close="closeCadence"
+    />
+
+    <template v-else>
     <p class="back">
       <NuxtLink to="/">← 返回列表</NuxtLink>
     </p>
@@ -264,13 +272,7 @@ async function confirmDelete() {
     <button type="button" class="btn refresh" @click="refresh()">刷新</button>
 
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
-
-    <EmbeddedCadencePanel
-      v-if="tomatoEnabled && cadenceTarget"
-      :library-task-id="cadenceTarget.id"
-      :library-task-title="cadenceTarget.title"
-      @close="closeCadence"
-    />
+    </template>
   </section>
 </template>
 

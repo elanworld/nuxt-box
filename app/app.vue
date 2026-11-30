@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { useTomatoEnabled } from './composables/useTomatoEnabled'
+import { useCadenceFocusState } from './composables/useCadenceFocusState'
 
 useHead({ title: '任务库' })
 
 const { enabled: tomatoEnabled, setEnabled } = useTomatoEnabled()
+const { inFocus } = useCadenceFocusState()
 
 function onToggleTomato(event: Event) {
   const input = event.target as HTMLInputElement
@@ -16,9 +18,9 @@ function onToggleTomato(event: Event) {
     <header class="app-header">
       <div class="app-header-left">
         <NuxtLink to="/" class="brand">任务库</NuxtLink>
-        <p class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
+        <p v-if="!inFocus" class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
       </div>
-      <div class="rhythm-settings" aria-label="节律设置">
+      <div v-if="!inFocus" class="rhythm-settings" aria-label="节律设置">
         <span class="rhythm-settings-label">节律设置</span>
         <label class="toggle-row">
           <input

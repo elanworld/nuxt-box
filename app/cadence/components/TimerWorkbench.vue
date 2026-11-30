@@ -30,9 +30,12 @@ interface Props {
   pendingTasks: TaskItem[];
   soundChannels: SoundChannelState[];
   isMasterMuted: boolean;
+  focusOnly?: boolean;
 }
 
-const props = defineProps<Props>();
+const props = withDefaults(defineProps<Props>(), {
+  focusOnly: false,
+});
 
 const emit = defineEmits<{
   (e: 'mode-change', mode: TimerMode): void;
@@ -88,11 +91,15 @@ const handleVolumeInput = (id: SoundChannelId, event: Event) => {
 </script>
 
 <template>
-  <div class="grid grid-cols-1 xl:grid-cols-12 gap-6 items-stretch">
+  <div
+    class="grid grid-cols-1 gap-6 items-stretch"
+    :class="focusOnly ? '' : 'xl:grid-cols-12'"
+  >
     <!-- Primary Focus Instrument -->
     <section
       aria-label="专注计时器"
-      class="xl:col-span-7 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between"
+      class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between"
+      :class="focusOnly ? 'col-span-full' : 'xl:col-span-7'"
     >
       <div
         class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-slate-100 dark:border-slate-800"
@@ -256,7 +263,7 @@ const handleVolumeInput = (id: SoundChannelId, event: Event) => {
           </span>
         </div>
 
-        <div class="flex items-center gap-2 shrink-0">
+        <div v-if="!focusOnly" class="flex items-center gap-2 shrink-0">
           <select
             aria-label="选择要关联的任务"
             :value="activeTask?.id ?? ''"
@@ -281,6 +288,7 @@ const handleVolumeInput = (id: SoundChannelId, event: Event) => {
 
     <!-- Real-time Web Audio Ambient Soundscape Studio -->
     <section
+      v-if="!focusOnly"
       aria-label="声学环境混音台"
       class="xl:col-span-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between"
     >

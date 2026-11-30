@@ -32,6 +32,7 @@ export interface CadenceWorkspaceProps {
   hideQuickNewTask?: boolean;
   hideTaskAddForm?: boolean;
   embedded?: boolean;
+  focusOnly?: boolean;
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
 }
 
@@ -47,6 +48,7 @@ const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
   hideQuickNewTask: false,
   hideTaskAddForm: false,
   embedded: false,
+  focusOnly: false,
   onFocusRoundComplete: undefined,
 });
 
@@ -85,7 +87,7 @@ const {
   clearSessions,
   dismissNotice,
 } = useCadenceWorkspace({
-  initialSection: props.initialSection,
+  initialSection: props.focusOnly ? 'timer' : props.initialSection,
   storagePrefix: props.storagePrefix,
   repository: props.repository,
   manageDocumentTheme: props.manageDocumentTheme,
@@ -211,6 +213,7 @@ const handleQuickNewTask = async () => {
     <div class="flex-1 flex flex-col min-w-0">
       <!-- Top Bar -->
       <header
+        v-if="!focusOnly"
         class="h-16 px-4 sm:px-8 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-4 shrink-0"
       >
         <div class="flex items-center gap-3 min-w-0">
@@ -300,6 +303,7 @@ const handleQuickNewTask = async () => {
 
         <TimerWorkbench
           v-if="section === 'timer'"
+          :focus-only="focusOnly"
           :mode="timer.mode.value"
           :seconds-left="timer.secondsLeft.value"
           :is-running="timer.isRunning.value"
@@ -322,7 +326,7 @@ const handleQuickNewTask = async () => {
         />
 
         <TaskManager
-          v-else-if="section === 'tasks'"
+          v-else-if="!focusOnly && section === 'tasks'"
           ref="taskManagerRef"
           :tasks="tasks"
           :active-task-id="activeTaskId"
@@ -334,7 +338,7 @@ const handleQuickNewTask = async () => {
         />
 
         <SessionHistory
-          v-else
+          v-else-if="!focusOnly"
           :sessions="sessions"
           @clear-history="clearSessions"
         />

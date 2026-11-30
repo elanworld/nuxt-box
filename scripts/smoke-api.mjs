@@ -43,7 +43,7 @@ async function run() {
   try {
     await waitReady()
 
-    const createRes = await fetch(`${base}/api/bot/tasks`, {
+    const createRes = await fetch(`${base}/api/tasks`, {
       method: 'POST',
       headers: writeHeaders,
       body: JSON.stringify({
@@ -59,7 +59,7 @@ async function run() {
     const created = await createRes.json()
     const id = created.task.id
 
-    const patchRes = await fetch(`${base}/api/bot/tasks/${id}`, {
+    const patchRes = await fetch(`${base}/api/tasks/${id}`, {
       method: 'PATCH',
       headers: writeHeaders,
       body: JSON.stringify({ status: 'done', message: '冒烟完成' }),
@@ -80,7 +80,7 @@ async function run() {
       throw new Error('expected at least 2 updates in history')
     }
 
-    const deleteRes = await fetch(`${base}/api/bot/tasks/${id}`, {
+    const deleteRes = await fetch(`${base}/api/tasks/${id}`, {
       method: 'DELETE',
       headers: writeHeaders,
     })
