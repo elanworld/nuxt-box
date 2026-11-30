@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 
 const sitesBuild = process.env.NUXT_SITES_BUILD === '1'
 
@@ -8,6 +9,7 @@ export default defineNuxtConfig({
   devtools: { enabled: process.env.NODE_ENV !== 'production' },
   future: { compatibilityVersion: 4 },
   srcDir: 'app',
+  css: ['~/assets/cadence.css'],
   alias: {
     '#task-node-db': fileURLToPath(new URL(sitesBuild ? './server/database/drivers/db-sites.ts' : './server/database/drivers/db-node.ts', import.meta.url)),
   },
@@ -34,6 +36,7 @@ export default defineNuxtConfig({
     moduleSideEffects: sitesBuild ? [] : ['better-sqlite3'],
   },
   vite: {
+    plugins: [tailwindcss()],
     optimizeDeps: {
       exclude: ['better-sqlite3'],
     },

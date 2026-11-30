@@ -5,10 +5,22 @@ export const taskStatusOptions = [
   { value: 'cancelled', label: '已取消' },
 ] as const
 
+export const taskPriorityOptions = [
+  { value: 'low', label: '低' },
+  { value: 'medium', label: '中' },
+  { value: 'high', label: '高' },
+] as const
+
 export function statusLabel(status: string | null) {
   if (!status) return ''
   const found = taskStatusOptions.find((o) => o.value === status)
   return found?.label ?? status
+}
+
+export function priorityLabel(priority: string | null) {
+  if (!priority) return '中'
+  const found = taskPriorityOptions.find((o) => o.value === priority)
+  return found?.label ?? priority
 }
 
 export function formatTaskTime(value: string | Date) {

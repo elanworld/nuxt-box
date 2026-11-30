@@ -19,10 +19,13 @@
     "build:sites": "NUXT_SITES_BUILD=1 NUXT_APP_BASE_URL=/ npm run build:cloudflare-d1 && node scripts/package-sites-output.mjs"
   },
   "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
     "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.4",
+    "lucide-vue-next": "^1.0.0",
     "nanoid": "^6.0.2",
     "nuxt": "^4.6.4",
+    "tailwindcss": "^4.3.5",
     "vue": "^3.5.45",
     "vue-router": "^5.4.0"
   },

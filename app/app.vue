@@ -1,12 +1,37 @@
 <script setup lang="ts">
+import { useTomatoEnabled } from './composables/useTomatoEnabled'
+
 useHead({ title: '任务库' })
+
+const { enabled: tomatoEnabled, setEnabled } = useTomatoEnabled()
+
+function onToggleTomato(event: Event) {
+  const input = event.target as HTMLInputElement
+  setEnabled(input.checked)
+}
 </script>
 
 <template>
   <div class="app-shell">
     <header class="app-header">
-      <NuxtLink to="/" class="brand">任务库</NuxtLink>
-      <p class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
+      <div class="app-header-left">
+        <NuxtLink to="/" class="brand">任务库</NuxtLink>
+        <p class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
+      </div>
+      <div class="rhythm-settings" aria-label="节律设置">
+        <span class="rhythm-settings-label">节律设置</span>
+        <label class="toggle-row">
+          <input
+            class="toggle-input"
+            type="checkbox"
+            :checked="tomatoEnabled"
+            aria-label="接入番茄节律网页"
+            @change="onToggleTomato"
+          />
+          <span class="toggle-ui" aria-hidden="true" />
+          <span class="toggle-text">{{ tomatoEnabled ? '已接入节律' : '仅任务库' }}</span>
+        </label>
+      </div>
     </header>
     <main>
       <NuxtPage />
@@ -29,6 +54,7 @@ useHead({ title: '任务库' })
   --doing: #3b9eff;
   --done: #3dd68c;
   --cancelled: #9aa5b1;
+  --priority-high: #f0b429;
 }
 
 @media (prefers-color-scheme: light) {
@@ -63,7 +89,16 @@ a {
 }
 
 .app-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
   margin-bottom: 1rem;
+}
+
+.app-header-left {
+  min-width: 0;
 }
 
 .brand {
@@ -76,5 +111,91 @@ a {
   margin: 0.25rem 0 0;
   color: var(--muted);
   font-size: 0.95rem;
+}
+
+.rhythm-settings {
+  display: grid;
+  gap: 0.25rem;
+  justify-items: end;
+  font-size: 0.85rem;
+}
+
+.rhythm-settings-label {
+  color: var(--muted);
+}
+
+.toggle-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.toggle-input {
+  position: absolute;
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+
+.toggle-ui {
+  width: 2.5rem;
+  height: 1.35rem;
+  border-radius: 999px;
+  background: var(--border);
+  position: relative;
+  transition: background 0.15s ease;
+}
+
+.toggle-ui::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.15s ease;
+}
+
+.toggle-input:checked + .toggle-ui {
+  background: var(--accent);
+}
+
+.toggle-input:checked + .toggle-ui::after {
+  transform: translateX(1.1rem);
+}
+
+.toggle-text {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.badge[data-status='todo'] {
+  color: var(--todo);
+}
+.badge[data-status='doing'] {
+  color: var(--doing);
+}
+.badge[data-status='done'] {
+  color: var(--done);
+}
+.badge[data-status='cancelled'] {
+  color: var(--cancelled);
+}
+
+.status-note[data-status='todo'] {
+  color: var(--todo);
+}
+.status-note[data-status='doing'] {
+  color: var(--doing);
+}
+.status-note[data-status='done'] {
+  color: var(--done);
+}
+.status-note[data-status='cancelled'] {
+  color: var(--cancelled);
 }
 </style>

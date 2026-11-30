@@ -25,9 +25,13 @@ CREATE INDEX IF NOT EXISTS task_updates_task_idx ON task_updates (task_id);
 export function runSqliteMigrations(sqlite: Database.Database) {
   sqlite.transaction(() => {
     sqlite.exec(MIGRATION_SQL)
-    const column = sqlite.prepare("SELECT name FROM pragma_table_info('tasks') WHERE name = 'tags'").get()
-    if (!column) {
+    const tagsColumn = sqlite.prepare("SELECT name FROM pragma_table_info('tasks') WHERE name = 'tags'").get()
+    if (!tagsColumn) {
       sqlite.exec("ALTER TABLE tasks ADD COLUMN tags TEXT DEFAULT '[]' NOT NULL")
+    }
+    const priorityColumn = sqlite.prepare("SELECT name FROM pragma_table_info('tasks') WHERE name = 'priority'").get()
+    if (!priorityColumn) {
+      sqlite.exec("ALTER TABLE tasks ADD COLUMN priority TEXT NOT NULL DEFAULT 'medium'")
     }
   }).immediate()
 }
