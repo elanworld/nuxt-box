@@ -13,21 +13,21 @@ export function useTaskWriter() {
   const actionError = ref('')
 
   async function createTask(input: TaskWriteInput) {
-    return requestFetch<{ task: { id: string } }>('/api/bot/tasks', {
+    return requestFetch<{ task: { id: string } }>('/api/tasks', {
       method: 'POST',
       body: input,
     })
   }
 
   async function updateTask(id: string, input: Partial<TaskWriteInput> & { message: string }) {
-    return requestFetch(`/api/bot/tasks/${id}`, {
+    return requestFetch(`/api/tasks/${id}`, {
       method: 'PATCH',
       body: input,
     })
   }
 
   async function removeTask(id: string) {
-    return requestFetch(`/api/bot/tasks/${id}`, {
+    return requestFetch(`/api/tasks/${id}`, {
       method: 'DELETE',
     })
   }
