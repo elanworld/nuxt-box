@@ -8,22 +8,8 @@ export type StartableTask = {
 
 export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
   const { updateTask, saving } = useTaskWriter()
-  const modalOpen = ref(false)
-  const pendingTask = ref<StartableTask | null>(null)
   const cadenceTarget = ref<{ id: string; title: string } | null>(null)
   const actionError = ref('')
-
-  function openStartModal(task: StartableTask) {
-    if (task.status !== 'todo') return
-    pendingTask.value = task
-    actionError.value = ''
-    modalOpen.value = true
-  }
-
-  function closeModal() {
-    modalOpen.value = false
-    pendingTask.value = null
-  }
 
   async function markStarted(taskId: string) {
     await updateTask(taskId, {
@@ -32,31 +18,14 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
     })
   }
 
-  async function confirmLibraryOnly() {
-    const task = pendingTask.value
-    if (!task || saving.value) return
-    actionError.value = ''
-    saving.value = true
-    try {
-      await markStarted(task.id)
-      closeModal()
-      await onAfterStart?.()
-    } catch (e) {
-      actionError.value = e instanceof Error ? e.message : '开始失败'
-    } finally {
-      saving.value = false
-    }
-  }
-
-  async function confirmTomato() {
-    const task = pendingTask.value
-    if (!task || saving.value) return
+  /** 节律开关开着时点「开始」：直接进行中 + 展开番茄计时，不弹二选一。 */
+  async function openStartModal(task: StartableTask) {
+    if (task.status !== 'todo' || saving.value) return
     actionError.value = ''
     saving.value = true
     try {
       await markStarted(task.id)
       cadenceTarget.value = { id: task.id, title: task.title }
-      closeModal()
       await onAfterStart?.()
     } catch (e) {
       actionError.value = e instanceof Error ? e.message : '开始失败'
@@ -70,15 +39,10 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
   }
 
   return {
-    modalOpen,
-    pendingTask,
     cadenceTarget,
     actionError,
     saving,
     openStartModal,
-    closeModal,
-    confirmLibraryOnly,
-    confirmTomato,
     closeCadence,
   }
 }

@@ -47,15 +47,10 @@ const { createTask, saving, actionError } = useTaskWriter()
 const requestFetch = useRequestFetch()
 
 const {
-  modalOpen,
-  pendingTask,
   cadenceTarget,
   actionError: startError,
   saving: startSaving,
   openStartModal,
-  closeModal,
-  confirmLibraryOnly,
-  confirmTomato,
   closeCadence,
 } = useTaskStartFlow(loadTasks)
 
@@ -222,14 +217,6 @@ watch(activeTab, () => loadTasks(), { immediate: true })
       </li>
     </ul>
 
-    <TaskStartModal
-      :open="modalOpen"
-      :task-title="pendingTask?.title ?? ''"
-      :busy="startSaving"
-      @close="closeModal"
-      @library-only="confirmLibraryOnly"
-      @tomato="confirmTomato"
-    />
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
 
     <EmbeddedCadencePanel

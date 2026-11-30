@@ -52,15 +52,10 @@ const { enabled: tomatoEnabled } = useTomatoEnabled()
 const { updateTask, removeTask, saving, actionError } = useTaskWriter()
 
 const {
-  modalOpen,
-  pendingTask,
   cadenceTarget,
   actionError: startError,
   saving: startSaving,
   openStartModal,
-  closeModal,
-  confirmLibraryOnly,
-  confirmTomato,
   closeCadence,
 } = useTaskStartFlow(refresh)
 
@@ -268,14 +263,6 @@ async function confirmDelete() {
     </template>
     <button type="button" class="btn refresh" @click="refresh()">刷新</button>
 
-    <TaskStartModal
-      :open="modalOpen"
-      :task-title="pendingTask?.title ?? ''"
-      :busy="startSaving"
-      @close="closeModal"
-      @library-only="confirmLibraryOnly"
-      @tomato="confirmTomato"
-    />
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
 
     <EmbeddedCadencePanel
