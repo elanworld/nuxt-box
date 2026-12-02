@@ -58,6 +58,7 @@ const {
   openStartModal,
   openFocus,
   closeCadence,
+  restoreCadenceTarget,
 } = useTaskStartFlow(refresh)
 
 watch(
@@ -74,6 +75,11 @@ watch(
   },
   { immediate: true },
 )
+
+watch([data, tomatoEnabled], ([value, enabled]) => {
+  if (!enabled || !value?.task) return
+  restoreCadenceTarget([value.task])
+}, { immediate: true })
 
 function startEdit() {
   editing.value = true
@@ -155,6 +161,7 @@ async function confirmDelete() {
   saving.value = true
   try {
     await removeTask(taskId.value)
+    if (cadenceTarget.value?.id === taskId.value) closeCadence()
     await navigateTo('/')
   } catch (e) {
     actionError.value = e instanceof Error ? e.message : '删除失败'
@@ -168,6 +175,7 @@ async function confirmDelete() {
   <section class="panel">
     <EmbeddedCadencePanel
       v-if="tomatoEnabled && cadenceTarget"
+      :key="cadenceTarget.id"
       :library-task-id="cadenceTarget.id"
       :library-task-title="cadenceTarget.title"
       @close="closeCadence"

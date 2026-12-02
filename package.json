@@ -15,6 +15,7 @@
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "test:api": "node ./scripts/smoke-api.mjs",
+    "test:cadence-timer": "node --experimental-strip-types ./scripts/test-cadence-timer.mjs",
     "test:worker-sqlite": "node ./scripts/smoke-worker-sqlite.mjs",
     "build:sites": "NUXT_SITES_BUILD=1 NUXT_APP_BASE_URL=/ npm run build:cloudflare-d1 && node scripts/package-sites-output.mjs"
   },

@@ -29,6 +29,7 @@ export interface CadenceWorkspaceProps {
   enableKeyboardShortcuts?: boolean;
   showSidebar?: boolean;
   initialActiveTaskId?: string | null;
+  timerPersistenceTaskId?: string | null;
   hideQuickNewTask?: boolean;
   hideTaskAddForm?: boolean;
   embedded?: boolean;
@@ -49,6 +50,7 @@ const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
   enableKeyboardShortcuts: true,
   showSidebar: true,
   initialActiveTaskId: null,
+  timerPersistenceTaskId: null,
   hideQuickNewTask: false,
   hideTaskAddForm: false,
   embedded: false,
@@ -101,6 +103,7 @@ const {
   enableDocumentTitle: props.enableDocumentTitle,
   enableKeyboardShortcuts: props.enableKeyboardShortcuts,
   initialActiveTaskId: props.initialActiveTaskId,
+  timerPersistenceTaskId: props.timerPersistenceTaskId,
   onFocusRoundComplete: props.onFocusRoundComplete,
   onLibraryFocusStart: props.onLibraryFocusStart,
   onLibraryEnterPaused: props.onLibraryEnterPaused,

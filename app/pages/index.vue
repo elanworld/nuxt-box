@@ -53,6 +53,7 @@ const {
   openStartModal,
   openFocus,
   closeCadence,
+  restoreCadenceTarget,
 } = useTaskStartFlow(loadTasks)
 
 async function loadTasks() {
@@ -68,6 +69,9 @@ async function loadTasks() {
       createdAt: formatTaskTime(row.createdAt),
       updatedAt: formatTaskTime(row.updatedAt),
     }))
+    if (tomatoEnabled.value) {
+      restoreCadenceTarget(tasks.value)
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -126,12 +130,18 @@ async function copyTask(task: TaskRow) {
 }
 
 watch(activeTab, () => loadTasks(), { immediate: true })
+watch(tomatoEnabled, (enabled) => {
+  if (enabled && tasks.value.length) {
+    restoreCadenceTarget(tasks.value)
+  }
+})
 </script>
 
 <template>
   <section class="panel">
     <EmbeddedCadencePanel
       v-if="tomatoEnabled && cadenceTarget"
+      :key="cadenceTarget.id"
       :library-task-id="cadenceTarget.id"
       :library-task-title="cadenceTarget.title"
       @close="closeCadence"

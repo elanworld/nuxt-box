@@ -15,6 +15,7 @@ import {
 } from '../services/cadenceRepository';
 import { useAmbientSound } from './useAmbientSound';
 import { useFocusTimer } from './useFocusTimer';
+import { TASK_LIBRARY_TIMER_STORAGE_KEY } from '../utils/timerPersistence';
 import {
   flashDocumentTitle,
   notifyPhaseComplete,
@@ -42,6 +43,7 @@ export interface UseCadenceWorkspaceOptions {
   enableDocumentTitle?: boolean;
   enableKeyboardShortcuts?: boolean;
   initialActiveTaskId?: string | null;
+  timerPersistenceTaskId?: string | null;
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
   onLibraryFocusStart?: () => void | Promise<void>;
   onLibraryEnterPaused?: (payload: LibraryEnterPausedPayload) => void | Promise<void>;
@@ -124,6 +126,9 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
     enableDocumentTitle: options.enableDocumentTitle ?? true,
     enableKeyboardShortcuts: options.enableKeyboardShortcuts ?? true,
     isShortcutActive: () => section.value === 'timer',
+    persistenceKey: options.timerPersistenceTaskId ? TASK_LIBRARY_TIMER_STORAGE_KEY : undefined,
+    persistenceTaskId: options.timerPersistenceTaskId,
+    deferPersistenceRestore: true,
     onDurationsChange: (nextDurations: TimerDurations) => {
       void repository.saveDurations(nextDurations);
     },
@@ -254,6 +259,7 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
       activeTaskId.value = firstPending ? firstPending.id : null;
     }
     isHydrated.value = true;
+    timer.restorePersistedState();
   });
 
   onUnmounted(() => {

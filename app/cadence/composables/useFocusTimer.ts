@@ -1,6 +1,16 @@
 import { computed, onMounted, onUnmounted, ref, watch, type Ref } from 'vue';
 import type { TimerDurations, TimerMode } from '../types/cadence';
 import { DEFAULT_DURATIONS } from '../services/cadenceRepository';
+import {
+  claimTimerCompletion,
+  clearTimerSnapshot,
+  completeSnapshot,
+  createRunningSnapshot,
+  pauseSnapshot,
+  resetSnapshot,
+  restoreSnapshot,
+  type TimerSnapshot,
+} from '../utils/timerPersistence';
 
 export interface UseFocusTimerOptions {
   initialDurations?: TimerDurations;
@@ -10,6 +20,9 @@ export interface UseFocusTimerOptions {
   onPhaseComplete?: (payload: { mode: TimerMode; durationMinutes: number; recorded: boolean }) => void;
   onTimerStart?: (mode: TimerMode) => void;
   onDurationsChange?: (durations: TimerDurations) => void;
+  persistenceKey?: string;
+  persistenceTaskId?: string | null;
+  deferPersistenceRestore?: boolean;
 }
 
 export function useFocusTimer(options: UseFocusTimerOptions = {}) {
@@ -28,6 +41,76 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
 
   let intervalId: number | null = null;
   let originalTitle: string | null = null;
+  let deadlineAt: number | null = null;
+  let restoring = false;
+  let hasRestoredPersistence = false;
+
+  const saveSnapshot = () => {
+    if (!options.persistenceKey || !options.persistenceTaskId || typeof window === 'undefined') return;
+    try {
+      const snapshot: TimerSnapshot = isRunning.value && deadlineAt !== null
+        ? {
+            taskId: options.persistenceTaskId,
+            mode: mode.value,
+            secondsLeft: secondsLeft.value,
+            running: true,
+            deadlineAt,
+          }
+        : {
+            taskId: options.persistenceTaskId,
+            mode: mode.value,
+            secondsLeft: secondsLeft.value,
+            running: false,
+            deadlineAt: null,
+          };
+      window.localStorage.setItem(options.persistenceKey, JSON.stringify(snapshot));
+    } catch {
+      // Storage can be unavailable in private browsing; the in-memory timer still works.
+    }
+  };
+
+  const loadSnapshot = (): ReturnType<typeof restoreSnapshot> => {
+    if (!options.persistenceKey || !options.persistenceTaskId || typeof window === 'undefined') {
+      return { kind: 'none' };
+    }
+    try {
+      const raw = window.localStorage.getItem(options.persistenceKey);
+      const restored = restoreSnapshot(
+        raw,
+        options.persistenceTaskId,
+        Date.now(),
+      );
+      if (raw && restored.kind === 'none') {
+        clearTimerSnapshot(options.persistenceKey);
+      }
+      return restored;
+    } catch {
+      return { kind: 'none' };
+    }
+  };
+
+  const restorePersistedState = () => {
+    if (hasRestoredPersistence) return;
+    hasRestoredPersistence = true;
+    const restored = loadSnapshot();
+    if (restored.kind === 'none') return;
+
+    mode.value = restored.snapshot.mode;
+    secondsLeft.value = restored.snapshot.secondsLeft;
+    if (restored.kind === 'expired') {
+      deadlineAt = restored.snapshot.deadlineAt;
+      completePhase(true);
+    } else if (restored.kind === 'running') {
+      restoring = true;
+      isRunning.value = true;
+      deadlineAt = restored.snapshot.deadlineAt;
+      startInterval();
+      restoring = false;
+      saveSnapshot();
+    } else {
+      saveSnapshot();
+    }
+  };
 
   const stopInterval = () => {
     if (typeof window !== 'undefined' && intervalId !== null) {
@@ -36,41 +119,92 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     }
   };
 
-  const completePhase = (recorded: boolean) => {
+  const startInterval = () => {
+    if (typeof window === 'undefined' || deadlineAt === null) return;
     stopInterval();
+    intervalId = window.setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((deadlineAt! - Date.now()) / 1000));
+      secondsLeft.value = remaining;
+      if (remaining === 0) {
+        completePhase(true);
+      }
+    }, 250);
+  };
+
+  const advancePhase = () => {
+    stopInterval();
+    deadlineAt = null;
     isRunning.value = false;
 
+    const nextSnapshot = options.persistenceTaskId
+      ? completeSnapshot({
+          taskId: options.persistenceTaskId,
+          mode: mode.value,
+          secondsLeft: 0,
+          running: false,
+          deadlineAt: null,
+        }, durations.value)
+      : null;
+    const nextMode: TimerMode = nextSnapshot?.mode ?? (mode.value === 'focus' ? 'shortBreak' : 'focus');
+    mode.value = nextMode;
+    secondsLeft.value = nextSnapshot?.secondsLeft ?? durations.value[nextMode] * 60;
+    saveSnapshot();
+  };
+
+  const completePhase = (recorded: boolean) => {
     const completedMode = mode.value;
     const completedDuration = durations.value[completedMode];
+    if (
+      recorded
+      && options.persistenceKey
+      && options.persistenceTaskId
+      && deadlineAt !== null
+      && !claimTimerCompletion(options.persistenceKey, options.persistenceTaskId, deadlineAt)
+    ) {
+      advancePhase();
+      return;
+    }
     options.onPhaseComplete?.({
       mode: completedMode,
       durationMinutes: completedDuration,
       recorded,
     });
-
-    const nextMode: TimerMode = completedMode === 'focus' ? 'shortBreak' : 'focus';
-    mode.value = nextMode;
-    secondsLeft.value = durations.value[nextMode] * 60;
+    advancePhase();
   };
 
   const start = () => {
     if (typeof window === 'undefined' || isRunning.value) return;
     options.onTimerStart?.(mode.value);
+    const snapshot = options.persistenceTaskId
+      ? createRunningSnapshot(options.persistenceTaskId, mode.value, secondsLeft.value, Date.now())
+      : null;
     isRunning.value = true;
-    stopInterval();
-    intervalId = window.setInterval(() => {
-      if (secondsLeft.value <= 1) {
-        secondsLeft.value = 0;
-        completePhase(true);
-        return;
-      }
-      secondsLeft.value -= 1;
-    }, 1000);
+    deadlineAt = snapshot?.deadlineAt ?? Date.now() + secondsLeft.value * 1000;
+    saveSnapshot();
+    startInterval();
   };
 
   const pause = () => {
+    if (isRunning.value && deadlineAt !== null) {
+      const paused = options.persistenceTaskId
+        ? pauseSnapshot({
+            taskId: options.persistenceTaskId,
+            mode: mode.value,
+            secondsLeft: secondsLeft.value,
+            running: true,
+            deadlineAt,
+          }, Date.now())
+        : null;
+      secondsLeft.value = paused?.secondsLeft ?? Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000));
+      if (secondsLeft.value === 0) {
+        completePhase(true);
+        return;
+      }
+    }
     isRunning.value = false;
+    deadlineAt = null;
     stopInterval();
+    saveSnapshot();
   };
 
   const toggleRun = () => {
@@ -83,13 +217,24 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
 
   const reset = () => {
     pause();
-    secondsLeft.value = durations.value[mode.value] * 60;
+    const reset = options.persistenceTaskId
+      ? resetSnapshot({
+          taskId: options.persistenceTaskId,
+          mode: mode.value,
+          secondsLeft: secondsLeft.value,
+          running: false,
+          deadlineAt: null,
+        }, durations.value)
+      : null;
+    secondsLeft.value = reset?.secondsLeft ?? durations.value[mode.value] * 60;
+    saveSnapshot();
   };
 
   const setMode = (nextMode: TimerMode) => {
     pause();
     mode.value = nextMode;
     secondsLeft.value = durations.value[nextMode] * 60;
+    saveSnapshot();
   };
 
   const skip = () => {
@@ -104,6 +249,7 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     if (targetMode === mode.value) {
       secondsLeft.value = updated * 60;
     }
+    saveSnapshot();
     options.onDurationsChange?.(next);
   };
 
@@ -112,6 +258,7 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     if (!isRunning.value) {
       secondsLeft.value = durations.value[mode.value] * 60;
     }
+    saveSnapshot();
   };
 
   const syncDocumentTitle = () => {
@@ -157,6 +304,8 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     if (typeof window !== 'undefined' && options.enableKeyboardShortcuts) {
       window.addEventListener('keydown', handleKeyDown);
     }
+
+    if (!options.deferPersistenceRestore) restorePersistedState();
   });
 
   onUnmounted(() => {
@@ -168,6 +317,10 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
       document.title = originalTitle;
     }
   });
+
+  watch([isRunning, secondsLeft, mode], () => {
+    if (!restoring) saveSnapshot();
+  }, { flush: 'sync' });
 
   return {
     durations,
@@ -184,5 +337,6 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     skip,
     adjustDuration,
     setDurations,
+    restorePersistedState,
   };
 }

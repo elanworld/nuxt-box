@@ -75,6 +75,7 @@ async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
         storage-prefix="task_library_"
         initial-section="timer"
         :initial-active-task-id="tomatoTaskId"
+        :timer-persistence-task-id="libraryTaskId"
         hide-quick-new-task
         hide-task-add-form
         focus-only
