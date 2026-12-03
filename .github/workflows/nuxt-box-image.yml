@@ -6,6 +6,7 @@ on:
     paths:
       - 'app/**'
       - 'server/**'
+      - 'scripts/**'
       - 'package.json'
       - 'package-lock.json'
       - 'nuxt.config.ts'
@@ -36,6 +37,9 @@ jobs:
 
       - name: Test cadence timer persistence
         run: npm run test:cadence-timer
+
+      - name: Test embedded timer hydration
+        run: npx --no-install tsx --test ./scripts/test-focus-timer-hydration.mjs
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3

@@ -46,6 +46,9 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
   let hasRestoredPersistence = false;
 
   const saveSnapshot = () => {
+    // Embedded task-library timers restore only after task settings load. Do not
+    // let that initial settings hydration overwrite the saved running snapshot.
+    if (options.deferPersistenceRestore && !hasRestoredPersistence) return;
     if (!options.persistenceKey || !options.persistenceTaskId || typeof window === 'undefined') return;
     try {
       const snapshot: TimerSnapshot = isRunning.value && deadlineAt !== null
