@@ -52,12 +52,13 @@ const { enabled: tomatoEnabled } = useTomatoEnabled()
 const { updateTask, removeTask, saving, actionError } = useTaskWriter()
 
 const {
-  cadenceTarget,
+  cadenceSyncVersion,
   actionError: startError,
   saving: startSaving,
   openStartModal,
   openFocus,
-  closeCadence,
+  clearCadenceTarget,
+  syncCadenceTaskChange,
   restoreCadenceTarget,
 } = useTaskStartFlow(refresh)
 
@@ -80,6 +81,10 @@ watch([data, tomatoEnabled], ([value, enabled]) => {
   if (!enabled || !value?.task) return
   restoreCadenceTarget([value.task])
 }, { immediate: true })
+
+watch(cadenceSyncVersion, () => {
+  void refresh()
+})
 
 function startEdit() {
   editing.value = true
@@ -120,6 +125,10 @@ async function submitEdit() {
     if (editStatus.value === 'done') {
       await markShadowTaskCompleted(taskId.value)
     }
+    syncCadenceTaskChange(
+      { id: taskId.value, title, status: editStatus.value },
+      { pauseTimerIfPaused: true },
+    )
     editing.value = false
     await refresh()
   } catch (e) {
@@ -145,6 +154,10 @@ async function changeStatus(event: Event) {
     if (status === 'done') {
       await markShadowTaskCompleted(task.id)
     }
+    syncCadenceTaskChange(
+      { id: task.id, title: task.title, status },
+      { pauseTimerIfPaused: true },
+    )
     await refresh()
   } catch (e) {
     select.value = task.status
@@ -161,7 +174,7 @@ async function confirmDelete() {
   saving.value = true
   try {
     await removeTask(taskId.value)
-    if (cadenceTarget.value?.id === taskId.value) closeCadence()
+    clearCadenceTarget(taskId.value)
     await navigateTo('/')
   } catch (e) {
     actionError.value = e instanceof Error ? e.message : '删除失败'
@@ -173,15 +186,6 @@ async function confirmDelete() {
 
 <template>
   <section class="panel">
-    <EmbeddedCadencePanel
-      v-if="tomatoEnabled && cadenceTarget"
-      :key="cadenceTarget.id"
-      :library-task-id="cadenceTarget.id"
-      :library-task-title="cadenceTarget.title"
-      @close="closeCadence"
-    />
-
-    <template v-else>
     <p class="back">
       <NuxtLink to="/">← 返回列表</NuxtLink>
     </p>
@@ -290,7 +294,6 @@ async function confirmDelete() {
     <button type="button" class="btn refresh" @click="refresh()">刷新</button>
 
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
-    </template>
   </section>
 </template>
 

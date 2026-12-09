@@ -11,6 +11,7 @@ async function mountHydratedTimer(snapshot, now) {
   const storage = new Map([['timer-key', JSON.stringify(snapshot)]])
   let nextInterval = 1
   const intervals = new Map()
+  const listeners = new Map()
   globalThis.window = {
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
@@ -23,10 +24,13 @@ async function mountHydratedTimer(snapshot, now) {
       return id
     },
     clearInterval: (id) => intervals.delete(id),
+    addEventListener: (type, handler) => listeners.set(type, handler),
+    removeEventListener: (type) => listeners.delete(type),
   }
   const originalNow = Date.now
   Date.now = () => now
 
+  let shortcutsActive = true
   let timer
   const renderer = createRenderer({
     createElement: (type) => ({ type, children: [] }),
@@ -54,6 +58,8 @@ async function mountHydratedTimer(snapshot, now) {
     setup() {
       timer = useFocusTimer({
         initialDurations: timerDurations,
+        enableKeyboardShortcuts: true,
+        isShortcutActive: () => shortcutsActive,
         persistenceKey: 'timer-key',
         persistenceTaskId: 'task-a',
         deferPersistenceRestore: true,
@@ -70,6 +76,8 @@ async function mountHydratedTimer(snapshot, now) {
 
   return {
     timer,
+    setShortcutsActive: (active) => { shortcutsActive = active },
+    dispatchKeydown: (event) => listeners.get('keydown')?.(event),
     storedSnapshot: () => JSON.parse(storage.get('timer-key')),
     unmount: () => {
       app.unmount()
@@ -105,6 +113,25 @@ test('deferred settings hydration preserves a paused snapshot across restore', a
       { running: mounted.storedSnapshot().running, secondsLeft: mounted.storedSnapshot().secondsLeft },
       { running: false, secondsLeft: saved.secondsLeft },
     )
+  } finally {
+    mounted.unmount()
+  }
+})
+
+test('backgrounded focus timer ignores Space and R shortcuts after clicking Return', async () => {
+  const startedAt = 3_000_000
+  const saved = persistence.createRunningSnapshot('task-a', 'focus', 1500, startedAt)
+  const mounted = await mountHydratedTimer(saved, startedAt + 10_000)
+  try {
+    mounted.setShortcutsActive(false)
+    mounted.dispatchKeydown({ code: 'Space', key: ' ', target: { tagName: 'DIV' }, preventDefault() {} })
+    mounted.dispatchKeydown({ code: 'KeyR', key: 'r', target: { tagName: 'DIV' }, preventDefault() {} })
+    assert.equal(mounted.timer.isRunning.value, true)
+    assert.equal(mounted.timer.secondsLeft.value, 1490)
+
+    mounted.setShortcutsActive(true)
+    mounted.dispatchKeydown({ code: 'Space', key: ' ', target: { tagName: 'DIV' }, preventDefault() {} })
+    assert.equal(mounted.timer.isRunning.value, false)
   } finally {
     mounted.unmount()
   }

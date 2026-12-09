@@ -141,3 +141,136 @@ export function claimTimerCompletion(storageKey: string, taskId: string, deadlin
     return true;
   }
 }
+
+export type CadenceFocusTarget = {
+  id: string;
+  title: string;
+};
+
+export type StoredCadenceFocusState = {
+  id: string;
+  title: string;
+  open: boolean;
+};
+
+export const TARGET_STORAGE_KEY = 'task_library_cadence_target_v1';
+
+export function isCadenceEligibleStatus(status: string | null | undefined): boolean {
+  return status === 'doing' || status === 'paused';
+}
+
+export function readStoredFocusState(): StoredCadenceFocusState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const value: unknown = JSON.parse(window.localStorage.getItem(TARGET_STORAGE_KEY) ?? 'null');
+    if (!value || typeof value !== 'object') return null;
+    const target = value as Partial<StoredCadenceFocusState>;
+    if (typeof target.id !== 'string' || typeof target.title !== 'string') return null;
+    return {
+      id: target.id,
+      title: target.title,
+      open: typeof target.open === 'boolean' ? target.open : true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredFocusState(state: StoredCadenceFocusState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(TARGET_STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Keep the in-memory state usable when browser storage is unavailable.
+  }
+}
+
+function readStoredTimerTaskId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(TASK_LIBRARY_TIMER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const taskId = (parsed as { taskId?: unknown }).taskId;
+    return typeof taskId === 'string' ? taskId : null;
+  } catch {
+    return null;
+  }
+}
+
+export function activateFocusTarget(
+  currentTargetId: string | null,
+  target: CadenceFocusTarget,
+  resetTimer = false,
+): StoredCadenceFocusState {
+  const previous = readStoredFocusState();
+  const activeTaskId = previous?.id ?? currentTargetId ?? readStoredTimerTaskId();
+  if (resetTimer || (activeTaskId !== null && activeTaskId !== target.id)) {
+    clearTimerSnapshot(TASK_LIBRARY_TIMER_STORAGE_KEY);
+  }
+  const next: StoredCadenceFocusState = {
+    id: target.id,
+    title: target.title,
+    open: true,
+  };
+  writeStoredFocusState(next);
+  return next;
+}
+
+export function dismissFocusPanel(
+  currentTarget: CadenceFocusTarget | null,
+): StoredCadenceFocusState | null {
+  const stored = readStoredFocusState();
+  const base = currentTarget ?? (stored ? { id: stored.id, title: stored.title } : null);
+  if (!base) return null;
+  const next: StoredCadenceFocusState = {
+    id: base.id,
+    title: base.title,
+    open: false,
+  };
+  writeStoredFocusState(next);
+  return next;
+}
+
+export function updateStoredFocusTitle(
+  currentTarget: CadenceFocusTarget | null,
+  currentOpen: boolean,
+  title: string,
+): StoredCadenceFocusState | null {
+  const stored = readStoredFocusState();
+  const id = currentTarget?.id ?? stored?.id;
+  if (!id) return null;
+  const next: StoredCadenceFocusState = {
+    id,
+    title,
+    open: stored ? stored.open : currentOpen,
+  };
+  writeStoredFocusState(next);
+  return next;
+}
+
+export function terminateFocusTarget(
+  currentTargetId: string | null,
+  onlyIfTaskId?: string,
+): boolean {
+  const stored = readStoredFocusState();
+  const timerTaskId = readStoredTimerTaskId();
+  if (
+    onlyIfTaskId !== undefined
+    && currentTargetId !== onlyIfTaskId
+    && stored?.id !== onlyIfTaskId
+    && timerTaskId !== onlyIfTaskId
+  ) {
+    return false;
+  }
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.removeItem(TARGET_STORAGE_KEY);
+      clearTimerSnapshot(TASK_LIBRARY_TIMER_STORAGE_KEY);
+    } catch {
+      // Keep in-memory state clear even when browser storage is unavailable.
+    }
+  }
+  return true;
+}

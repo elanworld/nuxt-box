@@ -47,35 +47,47 @@ const { createTask, saving, actionError } = useTaskWriter()
 const requestFetch = useRequestFetch()
 
 const {
-  cadenceTarget,
+  cadenceSyncVersion,
   actionError: startError,
   saving: startSaving,
   openStartModal,
   openFocus,
-  closeCadence,
   restoreCadenceTarget,
 } = useTaskStartFlow(loadTasks)
 
+let loadSeq = 0
+const loadedTab = ref<(typeof tabs)[number]['key'] | null>(null)
+
 async function loadTasks() {
+  const requestedTab = activeTab.value
+  const reqId = ++loadSeq
   loading.value = true
   error.value = ''
   try {
     const { tasks: rows } = await requestFetch<{ tasks: TaskRow[] }>('/api/tasks', {
-      query: { status: activeTab.value },
+      query: { status: requestedTab },
     })
+    if (reqId !== loadSeq) return
     tasks.value = rows.map((row) => ({
       ...row,
       priority: row.priority ?? 'medium',
       createdAt: formatTaskTime(row.createdAt),
       updatedAt: formatTaskTime(row.updatedAt),
     }))
+    loadedTab.value = requestedTab
     if (tomatoEnabled.value) {
-      restoreCadenceTarget(tasks.value)
+      restoreCadenceTarget(tasks.value, {
+        authoritativeActiveList: requestedTab === 'active' || requestedTab === 'all',
+      })
     }
   } catch (e) {
-    error.value = e instanceof Error ? e.message : '加载失败'
+    if (reqId === loadSeq) {
+      error.value = e instanceof Error ? e.message : '加载失败'
+    }
   } finally {
-    loading.value = false
+    if (reqId === loadSeq) {
+      loading.value = false
+    }
   }
 }
 
@@ -130,24 +142,20 @@ async function copyTask(task: TaskRow) {
 }
 
 watch(activeTab, () => loadTasks(), { immediate: true })
+watch(cadenceSyncVersion, () => {
+  void loadTasks()
+})
 watch(tomatoEnabled, (enabled) => {
-  if (enabled && tasks.value.length) {
-    restoreCadenceTarget(tasks.value)
+  if (enabled && loadedTab.value !== null) {
+    restoreCadenceTarget(tasks.value, {
+      authoritativeActiveList: loadedTab.value === 'active' || loadedTab.value === 'all',
+    })
   }
 })
 </script>
 
 <template>
   <section class="panel">
-    <EmbeddedCadencePanel
-      v-if="tomatoEnabled && cadenceTarget"
-      :key="cadenceTarget.id"
-      :library-task-id="cadenceTarget.id"
-      :library-task-title="cadenceTarget.title"
-      @close="closeCadence"
-    />
-
-    <template v-else>
     <div class="toolbar">
       <nav class="tabs" aria-label="任务筛选">
         <button
@@ -248,7 +256,6 @@ watch(tomatoEnabled, (enabled) => {
     </ul>
 
     <p v-if="startError" class="state error" role="alert">{{ startError }}</p>
-    </template>
   </section>
 </template>
 

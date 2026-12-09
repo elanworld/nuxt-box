@@ -2,8 +2,25 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 const timerState = await import('../app/cadence/utils/timerPersistence.ts')
+const focusTarget = timerState
 
 const durations = { focus: 25, shortBreak: 5, longBreak: 15 }
+
+function withMockStorage(fn) {
+  const entries = new Map()
+  globalThis.window = {
+    localStorage: {
+      getItem: (key) => entries.get(key) ?? null,
+      setItem: (key, value) => entries.set(key, String(value)),
+      removeItem: (key) => entries.delete(key),
+    },
+  }
+  try {
+    return fn(entries)
+  } finally {
+    delete globalThis.window
+  }
+}
 
 test('running focus restores from its wall-clock deadline after refresh', () => {
   const started = timerState.createRunningSnapshot('task-a', 'focus', 25 * 60, 1_000_000)
@@ -38,17 +55,11 @@ test('expiry completes once and leaves the next phase paused', () => {
 })
 
 test('repeated expiry refreshes skip a previously claimed phase', () => {
-  const entries = new Map()
-  globalThis.window = {
-    localStorage: {
-      getItem: (key) => entries.get(key) ?? null,
-      setItem: (key, value) => entries.set(key, value),
-      removeItem: (key) => entries.delete(key),
-    },
-  }
-  assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 3_060_000), true)
-  assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 3_060_000), false)
-  assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 4_060_000), true)
+  withMockStorage(() => {
+    assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 3_060_000), true)
+    assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 3_060_000), false)
+    assert.equal(timerState.claimTimerCompletion('timer', 'task-a', 4_060_000), true)
+  })
 })
 
 test('reset stops a running timer at the configured phase duration', () => {
@@ -67,12 +78,66 @@ test('a timer snapshot cannot be restored for another task after switching', () 
   assert.equal(timerState.restoreSnapshot(JSON.stringify(started), 'task-b', 4_005_000).kind, 'none')
 })
 
-test('explicit close removes the saved active timer', () => {
-  const entries = new Map([['task_library_active_timer_v1', 'saved']])
-  globalThis.window = { localStorage: { removeItem: (key) => entries.delete(key) } }
-  timerState.clearTimerSnapshot('task_library_active_timer_v1')
-  assert.equal(entries.has('task_library_active_timer_v1'), false)
-  delete globalThis.window
+test('returning from the focus panel preserves the running timer and reopening the same task continues uninterrupted', () => {
+  withMockStorage((entries) => {
+    focusTarget.activateFocusTarget(null, { id: 'task-a', title: '编写方案' }, true)
+    const started = timerState.createRunningSnapshot('task-a', 'focus', 1500, 5_000_000)
+    entries.set(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY, JSON.stringify(started))
+
+    // User clicks "返回" while focus timer is running
+    const dismissed = focusTarget.dismissFocusPanel({ id: 'task-a', title: '编写方案' })
+    assert.deepEqual(dismissed, { id: 'task-a', title: '编写方案', open: false })
+    assert.deepEqual(focusTarget.readStoredFocusState(), { id: 'task-a', title: '编写方案', open: false })
+
+    // Running timer snapshot must remain intact while browsing task list
+    const whileInList = timerState.restoreSnapshot(
+      entries.get(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY) ?? null,
+      'task-a',
+      5_020_000,
+    )
+    assert.equal(whileInList.kind, 'running')
+    assert.equal(whileInList.snapshot.secondsLeft, 1480)
+
+    // User clicks "专注" on the same task 15s later to re-enter the focus panel
+    const reopened = focusTarget.activateFocusTarget('task-a', { id: 'task-a', title: '编写方案' }, false)
+    assert.deepEqual(reopened, { id: 'task-a', title: '编写方案', open: true })
+
+    const afterReopen = timerState.restoreSnapshot(
+      entries.get(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY) ?? null,
+      'task-a',
+      5_035_000,
+    )
+    assert.equal(afterReopen.kind, 'running')
+    assert.equal(afterReopen.snapshot.secondsLeft, 1465)
+    assert.equal(afterReopen.snapshot.deadlineAt, started.deadlineAt)
+  })
+})
+
+test('switching focus to another task or terminating the focused task clears the timer snapshot', () => {
+  withMockStorage((entries) => {
+    focusTarget.activateFocusTarget(null, { id: 'task-a', title: '任务 A' }, true)
+    const started = timerState.createRunningSnapshot('task-a', 'focus', 1500, 6_000_000)
+    entries.set(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY, JSON.stringify(started))
+    focusTarget.dismissFocusPanel({ id: 'task-a', title: '任务 A' })
+
+    // Completing/deleting an unrelated task-b must not interrupt task-a
+    assert.equal(focusTarget.terminateFocusTarget('task-a', 'task-b'), false)
+    assert.equal(entries.has(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY), true)
+
+    // Switching focus to task-b replaces task-a's snapshot
+    focusTarget.activateFocusTarget('task-a', { id: 'task-b', title: '任务 B' }, false)
+    assert.equal(entries.has(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY), false)
+    assert.deepEqual(focusTarget.readStoredFocusState(), { id: 'task-b', title: '任务 B', open: true })
+
+    // Terminating task-b clears both target and timer snapshot
+    entries.set(
+      timerState.TASK_LIBRARY_TIMER_STORAGE_KEY,
+      JSON.stringify(timerState.createRunningSnapshot('task-b', 'focus', 1500, 6_100_000)),
+    )
+    assert.equal(focusTarget.terminateFocusTarget('task-b', 'task-b'), true)
+    assert.equal(focusTarget.readStoredFocusState(), null)
+    assert.equal(entries.has(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY), false)
+  })
 })
 
 test.after(async () => {

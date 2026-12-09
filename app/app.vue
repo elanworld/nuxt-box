@@ -1,26 +1,72 @@
 <script setup lang="ts">
+import { readStoredFocusState } from './cadence/utils/timerPersistence'
 import { useTomatoEnabled } from './composables/useTomatoEnabled'
 import { useCadenceFocusState } from './composables/useCadenceFocusState'
 
 useHead({ title: '任务库' })
 
 const { enabled: tomatoEnabled, setEnabled } = useTomatoEnabled()
-const { inFocus } = useCadenceFocusState()
+const {
+  cadenceTarget,
+  inFocus,
+  hideCadencePanel,
+  restoreCadenceTarget,
+  clearCadenceTarget,
+} = useCadenceFocusState()
+const requestFetch = useRequestFetch()
+
+const showCadencePanel = computed(() => tomatoEnabled.value && inFocus.value)
+
+let validatingSavedTarget = false
+
+async function ensureSavedCadenceTarget() {
+  if (!import.meta.client || !tomatoEnabled.value || validatingSavedTarget) return
+  const saved = readStoredFocusState()
+  if (!saved || cadenceTarget.value?.id === saved.id) return
+
+  validatingSavedTarget = true
+  try {
+    const detail = await requestFetch<{ task?: { id: string; title: string; status: string } }>(
+      `/api/tasks/${saved.id}`,
+    )
+    if (detail?.task) {
+      restoreCadenceTarget([detail.task])
+    } else {
+      clearCadenceTarget(saved.id)
+    }
+  } catch (err: unknown) {
+    const statusCode = (err as { statusCode?: number; status?: number })?.statusCode
+      ?? (err as { status?: number })?.status
+    if (statusCode === 404) {
+      clearCadenceTarget(saved.id)
+    }
+  } finally {
+    validatingSavedTarget = false
+  }
+}
 
 function onToggleTomato(event: Event) {
   const input = event.target as HTMLInputElement
   setEnabled(input.checked)
 }
+
+watch(tomatoEnabled, (enabled) => {
+  if (enabled) void ensureSavedCadenceTarget()
+})
+
+onMounted(() => {
+  if (tomatoEnabled.value) void ensureSavedCadenceTarget()
+})
 </script>
 
 <template>
   <div class="app-shell">
     <header class="app-header">
       <div class="app-header-left">
-        <NuxtLink to="/" class="brand">任务库</NuxtLink>
-        <p v-if="!inFocus" class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
+        <NuxtLink to="/" class="brand" @click="hideCadencePanel">任务库</NuxtLink>
+        <p v-if="!showCadencePanel" class="subtitle">待办 / 已办 · 新建、编辑与进展历史</p>
       </div>
-      <div v-if="!inFocus" class="rhythm-settings" aria-label="节律设置">
+      <div v-if="!showCadencePanel" class="rhythm-settings" aria-label="节律设置">
         <span class="rhythm-settings-label">节律设置</span>
         <label class="toggle-row">
           <input
@@ -36,7 +82,22 @@ function onToggleTomato(event: Event) {
       </div>
     </header>
     <main>
-      <NuxtPage />
+      <section
+        v-if="tomatoEnabled && cadenceTarget"
+        v-show="showCadencePanel"
+        class="cadence-host-panel"
+      >
+        <EmbeddedCadencePanel
+          :key="cadenceTarget.id"
+          :library-task-id="cadenceTarget.id"
+          :library-task-title="cadenceTarget.title"
+          :shortcuts-active="showCadencePanel"
+          @close="hideCadencePanel"
+        />
+      </section>
+      <div v-show="!showCadencePanel">
+        <NuxtPage />
+      </div>
     </main>
   </div>
 </template>
@@ -89,6 +150,13 @@ a {
   max-width: 960px;
   margin: 0 auto;
   padding: 1rem 1.25rem 2rem;
+}
+
+.cadence-host-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 1rem;
 }
 
 .app-header {

@@ -42,6 +42,7 @@ export interface UseCadenceWorkspaceOptions {
   manageDocumentTheme?: boolean;
   enableDocumentTitle?: boolean;
   enableKeyboardShortcuts?: boolean;
+  isShortcutActive?: () => boolean;
   initialActiveTaskId?: string | null;
   timerPersistenceTaskId?: string | null;
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
@@ -125,7 +126,8 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
   const timer = useFocusTimer({
     enableDocumentTitle: options.enableDocumentTitle ?? true,
     enableKeyboardShortcuts: options.enableKeyboardShortcuts ?? true,
-    isShortcutActive: () => section.value === 'timer',
+    isShortcutActive: () =>
+      (options.isShortcutActive ? options.isShortcutActive() : true) && section.value === 'timer',
     persistenceKey: options.timerPersistenceTaskId ? TASK_LIBRARY_TIMER_STORAGE_KEY : undefined,
     persistenceTaskId: options.timerPersistenceTaskId,
     deferPersistenceRestore: true,

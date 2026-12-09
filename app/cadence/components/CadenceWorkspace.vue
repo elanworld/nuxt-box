@@ -27,6 +27,7 @@ export interface CadenceWorkspaceProps {
   manageDocumentTheme?: boolean;
   enableDocumentTitle?: boolean;
   enableKeyboardShortcuts?: boolean;
+  shortcutsActive?: boolean;
   showSidebar?: boolean;
   initialActiveTaskId?: string | null;
   timerPersistenceTaskId?: string | null;
@@ -48,6 +49,7 @@ const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
   manageDocumentTheme: true,
   enableDocumentTitle: true,
   enableKeyboardShortcuts: true,
+  shortcutsActive: true,
   showSidebar: true,
   initialActiveTaskId: null,
   timerPersistenceTaskId: null,
@@ -102,11 +104,20 @@ const {
   manageDocumentTheme: props.manageDocumentTheme,
   enableDocumentTitle: props.enableDocumentTitle,
   enableKeyboardShortcuts: props.enableKeyboardShortcuts,
+  isShortcutActive: () => props.shortcutsActive,
   initialActiveTaskId: props.initialActiveTaskId,
   timerPersistenceTaskId: props.timerPersistenceTaskId,
   onFocusRoundComplete: props.onFocusRoundComplete,
   onLibraryFocusStart: props.onLibraryFocusStart,
   onLibraryEnterPaused: props.onLibraryEnterPaused,
+});
+
+defineExpose({
+  pauseTimer: () => {
+    if (timer.isRunning.value) {
+      timer.pause();
+    }
+  },
 });
 
 const navigateTo = (target: NavSection) => {

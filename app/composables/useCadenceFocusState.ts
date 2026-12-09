@@ -1,73 +1,112 @@
 import {
-  clearTimerSnapshot,
-  TASK_LIBRARY_TIMER_STORAGE_KEY,
+  activateFocusTarget,
+  dismissFocusPanel,
+  isCadenceEligibleStatus,
+  readStoredFocusState,
+  terminateFocusTarget,
+  updateStoredFocusTitle,
+  type CadenceFocusTarget,
 } from '../cadence/utils/timerPersistence'
 
-export type CadenceFocusTarget = {
-  id: string
-  title: string
-}
-
-const TARGET_STORAGE_KEY = 'task_library_cadence_target_v1'
+export type { CadenceFocusTarget }
 
 type ValidCadenceTask = CadenceFocusTarget & { status: string }
 
 export function useCadenceFocusState() {
   const cadenceTarget = useState<CadenceFocusTarget | null>('task_library_cadence_target', () => null)
-  const inFocus = computed(() => cadenceTarget.value !== null)
+  const cadencePanelOpen = useState<boolean>('task_library_cadence_panel_open', () => false)
+  const cadenceSyncVersion = useState<number>('task_library_cadence_sync_version', () => 0)
+  const cadenceExternalPauseVersion = useState<number>('task_library_cadence_pause_version', () => 0)
+
+  const inFocus = computed(() => cadenceTarget.value !== null && cadencePanelOpen.value)
 
   function setCadenceTarget(target: CadenceFocusTarget, resetTimer = false) {
-    if (typeof window !== 'undefined') {
-      const previous = readStoredTarget()
-      try {
-        if (resetTimer || previous?.id !== target.id) {
-          clearTimerSnapshot(TASK_LIBRARY_TIMER_STORAGE_KEY)
-        }
-        window.localStorage.setItem(TARGET_STORAGE_KEY, JSON.stringify(target))
-      } catch {
-        // Keep the in-memory target usable when browser storage is unavailable.
-      }
-    }
-    cadenceTarget.value = target
+    activateFocusTarget(cadenceTarget.value?.id ?? null, target, resetTimer)
+    cadenceTarget.value = { id: target.id, title: target.title }
+    cadencePanelOpen.value = true
   }
 
-  function clearCadenceTarget() {
+  function hideCadencePanel() {
+    dismissFocusPanel(cadenceTarget.value)
+    cadencePanelOpen.value = false
+  }
+
+  function clearCadenceTarget(onlyIfTaskId?: string) {
+    if (!terminateFocusTarget(cadenceTarget.value?.id ?? null, onlyIfTaskId)) return
+    cadencePanelOpen.value = false
     cadenceTarget.value = null
-    if (typeof window !== 'undefined') {
-      try {
-        window.localStorage.removeItem(TARGET_STORAGE_KEY)
-        clearTimerSnapshot(TASK_LIBRARY_TIMER_STORAGE_KEY)
-      } catch {
-        // Keep the in-memory target clear when browser storage is unavailable.
-      }
+  }
+
+  function syncCadenceTaskChange(
+    task: ValidCadenceTask,
+    options?: { pauseTimerIfPaused?: boolean },
+  ) {
+    const activeId = cadenceTarget.value?.id ?? readStoredFocusState()?.id
+    if (!activeId || activeId !== task.id) return
+
+    if (!isCadenceEligibleStatus(task.status)) {
+      clearCadenceTarget(task.id)
+      return
+    }
+
+    if (cadenceTarget.value) {
+      cadenceTarget.value = { id: task.id, title: task.title }
+    }
+    updateStoredFocusTitle(cadenceTarget.value, cadencePanelOpen.value, task.title)
+
+    if (options?.pauseTimerIfPaused && task.status === 'paused') {
+      cadenceExternalPauseVersion.value += 1
     }
   }
 
-  function restoreCadenceTarget(tasks: ValidCadenceTask[]) {
-    const saved = readStoredTarget()
-    const task = saved && tasks.find((item) =>
-      item.id === saved.id && (item.status === 'doing' || item.status === 'paused'),
-    )
-    if (!task) {
-      clearCadenceTarget()
+  function restoreCadenceTarget(
+    tasks: ValidCadenceTask[],
+    options?: { authoritativeActiveList?: boolean },
+  ) {
+    const saved = readStoredFocusState()
+    if (!saved) {
+      if (cadenceTarget.value) clearCadenceTarget()
       return null
     }
-    cadenceTarget.value = { id: task.id, title: task.title }
+
+    const matched = tasks.find((item) => item.id === saved.id)
+    if (matched) {
+      if (!isCadenceEligibleStatus(matched.status)) {
+        clearCadenceTarget(saved.id)
+        return null
+      }
+      const isInitialBind = cadenceTarget.value?.id !== matched.id
+      cadenceTarget.value = { id: matched.id, title: matched.title }
+      if (isInitialBind) {
+        cadencePanelOpen.value = saved.open
+      }
+      updateStoredFocusTitle(cadenceTarget.value, cadencePanelOpen.value, matched.title)
+      return cadenceTarget.value
+    }
+
+    if (options?.authoritativeActiveList) {
+      clearCadenceTarget(saved.id)
+      return null
+    }
+
     return cadenceTarget.value
   }
 
-  function readStoredTarget(): CadenceFocusTarget | null {
-    if (typeof window === 'undefined') return null
-    try {
-      const value: unknown = JSON.parse(window.localStorage.getItem(TARGET_STORAGE_KEY) ?? 'null')
-      if (!value || typeof value !== 'object') return null
-      const target = value as Partial<CadenceFocusTarget>
-      if (typeof target.id !== 'string' || typeof target.title !== 'string') return null
-      return { id: target.id, title: target.title }
-    } catch {
-      return null
-    }
+  function notifyCadenceTaskSynced() {
+    cadenceSyncVersion.value += 1
   }
 
-  return { cadenceTarget, inFocus, setCadenceTarget, clearCadenceTarget, restoreCadenceTarget }
+  return {
+    cadenceTarget,
+    cadencePanelOpen,
+    inFocus,
+    cadenceSyncVersion,
+    cadenceExternalPauseVersion,
+    setCadenceTarget,
+    hideCadencePanel,
+    clearCadenceTarget,
+    syncCadenceTaskChange,
+    restoreCadenceTarget,
+    notifyCadenceTaskSynced,
+  }
 }

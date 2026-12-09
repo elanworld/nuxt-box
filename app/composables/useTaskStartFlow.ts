@@ -9,7 +9,16 @@ export type StartableTask = {
 
 export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
   const { updateTask, saving } = useTaskWriter()
-  const { cadenceTarget, setCadenceTarget, clearCadenceTarget, restoreCadenceTarget } = useCadenceFocusState()
+  const {
+    cadenceTarget,
+    inFocus,
+    cadenceSyncVersion,
+    setCadenceTarget,
+    hideCadencePanel,
+    clearCadenceTarget,
+    syncCadenceTaskChange,
+    restoreCadenceTarget,
+  } = useCadenceFocusState()
   const actionError = ref('')
 
   async function markStarted(taskId: string) {
@@ -41,12 +50,16 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
   }
 
   function closeCadence() {
-    clearCadenceTarget()
+    hideCadencePanel()
   }
 
   return {
     cadenceTarget,
+    inFocus,
+    cadenceSyncVersion,
     restoreCadenceTarget,
+    syncCadenceTaskChange,
+    clearCadenceTarget,
     actionError,
     saving,
     openStartModal,

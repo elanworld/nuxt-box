@@ -1,21 +1,27 @@
 <script setup lang="ts">
 import CadenceWorkspace from '../cadence/components/CadenceWorkspace.vue'
 import type { LibraryEnterPausedPayload } from '../cadence/composables/useCadenceWorkspace'
+import { useCadenceFocusState } from '../composables/useCadenceFocusState'
 import { ensureShadowTask } from '../composables/useLibraryCadenceLinks'
 import { useTaskWriter } from '../composables/useTaskWriter'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   libraryTaskId: string
   libraryTaskTitle: string
-}>()
+  shortcutsActive?: boolean
+}>(), {
+  shortcutsActive: true,
+})
 
 const emit = defineEmits<{
   close: []
 }>()
 
 const { updateTask } = useTaskWriter()
+const { notifyCadenceTaskSynced, cadenceExternalPauseVersion } = useCadenceFocusState()
 const ready = ref(false)
 const tomatoTaskId = ref<string | null>(null)
+const workspaceRef = ref<InstanceType<typeof CadenceWorkspace> | null>(null)
 
 const PAUSE_DEDUPE_MS = 2000
 let lastPauseWriteMs = 0
@@ -25,12 +31,17 @@ onMounted(async () => {
   ready.value = true
 })
 
+watch(cadenceExternalPauseVersion, () => {
+  workspaceRef.value?.pauseTimer()
+})
+
 async function onLibraryFocusStart() {
   try {
     await updateTask(props.libraryTaskId, {
       status: 'doing',
       message: '开始专注',
     })
+    notifyCadenceTaskSynced()
   } catch (e) {
     console.error('Failed to sync focus start to task library', e)
   }
@@ -51,6 +62,7 @@ async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
       status: 'paused',
       message,
     })
+    notifyCadenceTaskSynced()
   } catch (e) {
     console.error('Failed to sync pause to task library', e)
   }
@@ -68,10 +80,12 @@ async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
     <ClientOnly>
       <CadenceWorkspace
         v-if="ready && tomatoTaskId"
+        ref="workspaceRef"
         embedded
         :show-sidebar="false"
         :manage-document-theme="false"
         :enable-document-title="false"
+        :shortcuts-active="shortcutsActive"
         storage-prefix="task_library_"
         initial-section="timer"
         :initial-active-task-id="tomatoTaskId"
