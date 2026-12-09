@@ -30,7 +30,11 @@ export async function ensureShadowTask(libraryTaskId: string, title: string): Pr
 
   if (existing) {
     const tasks = await repo.getTasks()
-    if (tasks.some((t) => t.id === existing.tomatoTaskId)) {
+    const matched = tasks.find((t) => t.id === existing.tomatoTaskId)
+    if (matched) {
+      if (matched.title !== title) {
+        await repo.updateTask(existing.tomatoTaskId, { title })
+      }
       return existing.tomatoTaskId
     }
   }
@@ -49,11 +53,15 @@ export async function ensureShadowTask(libraryTaskId: string, title: string): Pr
   return created.id
 }
 
-export async function markShadowTaskCompleted(libraryTaskId: string) {
+export async function syncShadowTaskCompleted(libraryTaskId: string, completed: boolean) {
   const links = readLibraryLinks()
   const link = links[libraryTaskId]
   if (!link) return
 
   const repo = createCadenceRepository(STORAGE_PREFIX)
-  await repo.updateTask(link.tomatoTaskId, { completed: true })
+  await repo.updateTask(link.tomatoTaskId, { completed })
+}
+
+export async function markShadowTaskCompleted(libraryTaskId: string) {
+  await syncShadowTaskCompleted(libraryTaskId, true)
 }

@@ -140,6 +140,46 @@ test('switching focus to another task or terminating the focused task clears the
   })
 })
 
+test('pauseStoredTimerSnapshot freezes running snapshots only for the matching task', () => {
+  withMockStorage((entries) => {
+    const running = timerState.createRunningSnapshot('task-a', 'focus', 1500, 7_000_000)
+    entries.set(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY, JSON.stringify(running))
+
+    // Unrelated task must not pause task-a's snapshot
+    assert.equal(timerState.pauseStoredTimerSnapshot('task-b', 7_010_000), null)
+    assert.equal(
+      timerState.restoreSnapshot(entries.get(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY) ?? null, 'task-a', 7_010_000).kind,
+      'running',
+    )
+
+    // Matching task pauses snapshot at remaining time
+    const paused = timerState.pauseStoredTimerSnapshot('task-a', 7_012_000)
+    assert.deepEqual(paused, {
+      taskId: 'task-a',
+      mode: 'focus',
+      secondsLeft: 1488,
+      running: false,
+      deadlineAt: null,
+    })
+    const afterRestore = timerState.restoreSnapshot(
+      entries.get(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY) ?? null,
+      'task-a',
+      7_500_000,
+    )
+    assert.equal(afterRestore.kind, 'paused')
+    assert.equal(afterRestore.snapshot.secondsLeft, 1488)
+
+    // Expired snapshots are left for completion claim rather than overwritten as 00:00 paused
+    const expiredRunning = timerState.createRunningSnapshot('task-a', 'focus', 10, 8_000_000)
+    entries.set(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY, JSON.stringify(expiredRunning))
+    assert.equal(timerState.pauseStoredTimerSnapshot('task-a', 8_020_000), null)
+    assert.equal(
+      timerState.restoreSnapshot(entries.get(timerState.TASK_LIBRARY_TIMER_STORAGE_KEY) ?? null, 'task-a', 8_020_000).kind,
+      'expired',
+    )
+  })
+})
+
 test.after(async () => {
   delete globalThis.window
 })

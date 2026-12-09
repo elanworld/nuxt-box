@@ -59,6 +59,22 @@ async function run() {
     const created = await createRes.json()
     const id = created.task.id
 
+    const pauseRes = await fetch(`${base}/api/tasks/${id}`, {
+      method: 'PATCH',
+      headers: writeHeaders,
+      body: JSON.stringify({ status: 'paused', message: '冒烟暂停' }),
+    })
+    if (!pauseRes.ok) {
+      throw new Error(`pause patch failed: ${pauseRes.status} ${await pauseRes.text()}`)
+    }
+
+    const activeListRes = await fetch(`${base}/api/tasks?status=active`)
+    const activeList = await activeListRes.json()
+    const activeItem = activeList.tasks.find((t) => t.id === id)
+    if (!activeItem || activeItem.status !== 'paused') {
+      throw new Error('active list missing paused task')
+    }
+
     const patchRes = await fetch(`${base}/api/tasks/${id}`, {
       method: 'PATCH',
       headers: writeHeaders,
@@ -76,8 +92,11 @@ async function run() {
 
     const detailRes = await fetch(`${base}/api/tasks/${id}`)
     const detail = await detailRes.json()
-    if (detail.updates.length < 2) {
-      throw new Error('expected at least 2 updates in history')
+    if (detail.updates.length < 3) {
+      throw new Error('expected at least 3 updates in history')
+    }
+    if (detail.updates[0].message !== '冒烟完成' || detail.updates[1].message !== '冒烟暂停') {
+      throw new Error(`unexpected update ordering: ${JSON.stringify(detail.updates.map((u) => u.message))}`)
     }
 
     const deleteRes = await fetch(`${base}/api/tasks/${id}`, {

@@ -141,6 +141,11 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
         void options.onLibraryFocusStart?.();
       }
     },
+    onTimerPause: (pausedMode) => {
+      if (pausedMode === 'focus') {
+        void syncLibraryPause(true, false);
+      }
+    },
     onPhaseComplete: async ({ mode, durationMinutes, recorded }) => {
       ambientSound.playCompletionChime();
       notifyPhaseComplete(mode);
@@ -165,6 +170,8 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
           );
           await repository.updateTask(currentTask.id, { completedRounds: nextRounds });
           await syncLibraryPause(true, true, nextRounds, durationMinutes);
+        } else if (mode === 'focus') {
+          await syncLibraryPause(true, false, undefined, durationMinutes);
         }
       } else if (mode === 'focus') {
         await syncLibraryPause(true, false, undefined, durationMinutes);
@@ -180,8 +187,7 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
 
   const setTimerMode = (nextMode: TimerMode) => {
     const wasFocus = timer.mode.value === 'focus';
-    timer.setMode(nextMode);
-    if (wasFocus && nextMode !== 'focus') {
+    if (timer.setMode(nextMode) === 'switched' && wasFocus && nextMode !== 'focus') {
       void syncLibraryPause(true, false);
     }
   };

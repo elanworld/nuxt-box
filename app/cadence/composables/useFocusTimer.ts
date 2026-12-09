@@ -19,6 +19,7 @@ export interface UseFocusTimerOptions {
   isShortcutActive?: () => boolean;
   onPhaseComplete?: (payload: { mode: TimerMode; durationMinutes: number; recorded: boolean }) => void;
   onTimerStart?: (mode: TimerMode) => void;
+  onTimerPause?: (mode: TimerMode) => void;
   onDurationsChange?: (durations: TimerDurations) => void;
   persistenceKey?: string;
   persistenceTaskId?: string | null;
@@ -187,8 +188,9 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     startInterval();
   };
 
-  const pause = () => {
-    if (isRunning.value && deadlineAt !== null) {
+  const pause = (pauseOptions?: { emitPause?: boolean }): 'completed' | 'paused' | 'idle' => {
+    const wasRunning = isRunning.value;
+    if (wasRunning && deadlineAt !== null) {
       const paused = options.persistenceTaskId
         ? pauseSnapshot({
             taskId: options.persistenceTaskId,
@@ -201,13 +203,17 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
       secondsLeft.value = paused?.secondsLeft ?? Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000));
       if (secondsLeft.value === 0) {
         completePhase(true);
-        return;
+        return 'completed';
       }
     }
     isRunning.value = false;
     deadlineAt = null;
     stopInterval();
     saveSnapshot();
+    if (wasRunning && (pauseOptions?.emitPause ?? true)) {
+      options.onTimerPause?.(mode.value);
+    }
+    return wasRunning ? 'paused' : 'idle';
   };
 
   const toggleRun = () => {
@@ -219,7 +225,8 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
   };
 
   const reset = () => {
-    pause();
+    const pauseResult = pause({ emitPause: false });
+    if (pauseResult === 'completed') return;
     const reset = options.persistenceTaskId
       ? resetSnapshot({
           taskId: options.persistenceTaskId,
@@ -231,13 +238,19 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
       : null;
     secondsLeft.value = reset?.secondsLeft ?? durations.value[mode.value] * 60;
     saveSnapshot();
+    if (pauseResult === 'paused') {
+      options.onTimerPause?.(mode.value);
+    }
   };
 
-  const setMode = (nextMode: TimerMode) => {
-    pause();
+  const setMode = (nextMode: TimerMode): 'noop' | 'completed' | 'switched' => {
+    if (mode.value === nextMode) return 'noop';
+    const pauseResult = pause({ emitPause: false });
+    if (pauseResult === 'completed') return 'completed';
     mode.value = nextMode;
     secondsLeft.value = durations.value[nextMode] * 60;
     saveSnapshot();
+    return 'switched';
   };
 
   const skip = () => {

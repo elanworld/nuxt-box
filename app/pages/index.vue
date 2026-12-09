@@ -48,6 +48,7 @@ const requestFetch = useRequestFetch()
 
 const {
   cadenceSyncVersion,
+  cadenceMutationVersion,
   actionError: startError,
   saving: startSaving,
   openStartModal,
@@ -61,6 +62,7 @@ const loadedTab = ref<(typeof tabs)[number]['key'] | null>(null)
 async function loadTasks() {
   const requestedTab = activeTab.value
   const reqId = ++loadSeq
+  const mutationAtStart = cadenceMutationVersion.value
   loading.value = true
   error.value = ''
   try {
@@ -75,7 +77,7 @@ async function loadTasks() {
       updatedAt: formatTaskTime(row.updatedAt),
     }))
     loadedTab.value = requestedTab
-    if (tomatoEnabled.value) {
+    if (tomatoEnabled.value && mutationAtStart === cadenceMutationVersion.value) {
       restoreCadenceTarget(tasks.value, {
         authoritativeActiveList: requestedTab === 'active' || requestedTab === 'all',
       })
@@ -242,6 +244,7 @@ watch(tomatoEnabled, (enabled) => {
               v-else-if="tomatoEnabled && (task.status === 'doing' || task.status === 'paused')"
               type="button"
               class="tab start"
+              :disabled="startSaving"
               @click="openFocus(task)"
             >
               专注

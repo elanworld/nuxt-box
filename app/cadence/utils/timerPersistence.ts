@@ -122,6 +122,26 @@ export function clearTimerSnapshot(storageKey: string) {
   }
 }
 
+export function pauseStoredTimerSnapshot(
+  taskId: string,
+  now: number,
+  storageKey = TASK_LIBRARY_TIMER_STORAGE_KEY,
+): TimerSnapshot | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(storageKey);
+    const restored = restoreSnapshot(raw, taskId, now);
+    if (restored.kind !== 'running') {
+      return restored.kind === 'paused' ? restored.snapshot : null;
+    }
+    const paused = pauseSnapshot(restored.snapshot, now);
+    window.localStorage.setItem(storageKey, JSON.stringify(paused));
+    return paused;
+  } catch {
+    return null;
+  }
+}
+
 export function claimTimerCompletion(storageKey: string, taskId: string, deadlineAt: number): boolean {
   if (typeof window === 'undefined') return true;
   try {

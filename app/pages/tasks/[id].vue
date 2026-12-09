@@ -9,7 +9,7 @@ import {
 import { useTaskWriter } from '../../composables/useTaskWriter'
 import { useTomatoEnabled } from '../../composables/useTomatoEnabled'
 import { useTaskStartFlow } from '../../composables/useTaskStartFlow'
-import { markShadowTaskCompleted } from '../../composables/useLibraryCadenceLinks'
+import { syncShadowTaskCompleted } from '../../composables/useLibraryCadenceLinks'
 
 const route = useRoute()
 const taskId = computed(() => String(route.params.id))
@@ -62,10 +62,12 @@ const {
   restoreCadenceTarget,
 } = useTaskStartFlow(refresh)
 
+const busy = computed(() => saving.value || startSaving.value)
+
 watch(
   data,
   (value) => {
-    if (!value?.task) return
+    if (!value?.task || editing.value) return
     editTitle.value = value.task.title
     editDescription.value = value.task.description ?? ''
     editTags.value = [...value.task.tags]
@@ -101,6 +103,7 @@ function startEdit() {
 }
 
 async function submitEdit() {
+  if (busy.value) return
   actionError.value = ''
   const title = editTitle.value.trim()
   const message = editMessage.value.trim()
@@ -122,9 +125,7 @@ async function submitEdit() {
       tags: [...editTags.value, editTagDraft.value.trim()].filter(Boolean),
       message,
     })
-    if (editStatus.value === 'done') {
-      await markShadowTaskCompleted(taskId.value)
-    }
+    await syncShadowTaskCompleted(taskId.value, editStatus.value === 'done')
     syncCadenceTaskChange(
       { id: taskId.value, title, status: editStatus.value },
       { pauseTimerIfPaused: true },
@@ -142,7 +143,7 @@ async function changeStatus(event: Event) {
   const select = event.target as HTMLSelectElement
   const task = data.value?.task
   const status = select.value
-  if (!task || saving.value || status === task.status) return
+  if (!task || busy.value || status === task.status) return
 
   actionError.value = ''
   saving.value = true
@@ -151,9 +152,7 @@ async function changeStatus(event: Event) {
       status,
       message: `状态更新为：${statusLabel(status)}`,
     })
-    if (status === 'done') {
-      await markShadowTaskCompleted(task.id)
-    }
+    await syncShadowTaskCompleted(task.id, status === 'done')
     syncCadenceTaskChange(
       { id: task.id, title: task.title, status },
       { pauseTimerIfPaused: true },
@@ -168,7 +167,7 @@ async function changeStatus(event: Event) {
 }
 
 async function confirmDelete() {
-  if (!import.meta.client) return
+  if (!import.meta.client || busy.value) return
   if (!window.confirm('确定删除该任务？删除后无法恢复（含进展历史）。')) return
   actionError.value = ''
   saving.value = true
@@ -213,7 +212,7 @@ async function confirmDelete() {
           v-if="tomatoEnabled && !editing && data.task.status === 'todo'"
           type="button"
           class="btn primary"
-          :disabled="saving || startSaving"
+          :disabled="busy"
           @click="openStartModal(data.task)"
         >
           开始
@@ -222,21 +221,21 @@ async function confirmDelete() {
           v-else-if="tomatoEnabled && !editing && (data.task.status === 'doing' || data.task.status === 'paused')"
           type="button"
           class="btn primary"
-          :disabled="saving"
+          :disabled="busy"
           @click="openFocus(data.task)"
         >
           专注
         </button>
-        <button v-if="!editing" type="button" class="btn" :disabled="saving" @click="startEdit">编辑</button>
+        <button v-if="!editing" type="button" class="btn" :disabled="busy" @click="startEdit">编辑</button>
         <label v-if="!editing" class="quick-status">
           <span>状态</span>
-          <select class="btn" :value="data.task.status" :disabled="saving" @change="changeStatus">
+          <select class="btn" :value="data.task.status" :disabled="busy" @change="changeStatus">
             <option v-for="opt in taskStatusOptions" :key="opt.value" :value="opt.value">
               {{ opt.label }}
             </option>
           </select>
         </label>
-        <button type="button" class="btn danger" :disabled="saving" @click="confirmDelete">删除</button>
+        <button type="button" class="btn danger" :disabled="busy" @click="confirmDelete">删除</button>
       </div>
 
       <form v-if="editing" class="edit-form" @submit.prevent="submitEdit">

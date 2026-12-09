@@ -115,7 +115,7 @@ const {
 defineExpose({
   pauseTimer: () => {
     if (timer.isRunning.value) {
-      timer.pause();
+      timer.pause({ emitPause: false });
     }
   },
 });

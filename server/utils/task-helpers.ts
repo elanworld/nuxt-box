@@ -39,7 +39,7 @@ export async function listTasks(event: H3Event, statusFilter?: TaskStatus | 'act
     .select()
     .from(tasks)
     .where(and(statusClause, tagClause))
-    .orderBy(desc(tasks.updatedAt))
+    .orderBy(desc(tasks.updatedAt), desc(sql`rowid`))
 
   return rows
 }
@@ -54,7 +54,7 @@ export async function getTaskWithUpdates(event: H3Event, taskId: string) {
     .select()
     .from(taskUpdates)
     .where(eq(taskUpdates.taskId, taskId))
-    .orderBy(desc(taskUpdates.createdAt))
+    .orderBy(desc(taskUpdates.createdAt), desc(sql`rowid`))
   return { task, updates }
 }
 

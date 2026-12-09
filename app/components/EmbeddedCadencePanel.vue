@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import CadenceWorkspace from '../cadence/components/CadenceWorkspace.vue'
 import type { LibraryEnterPausedPayload } from '../cadence/composables/useCadenceWorkspace'
-import { useCadenceFocusState } from '../composables/useCadenceFocusState'
+import { enqueueCadenceTaskSync, useCadenceFocusState } from '../composables/useCadenceFocusState'
 import { ensureShadowTask } from '../composables/useLibraryCadenceLinks'
 import { useTaskWriter } from '../composables/useTaskWriter'
 
@@ -18,54 +18,85 @@ const emit = defineEmits<{
 }>()
 
 const { updateTask } = useTaskWriter()
-const { notifyCadenceTaskSynced, cadenceExternalPauseVersion } = useCadenceFocusState()
+const {
+  cadenceTarget,
+  cadenceTargetStatus,
+  markCadenceMutation,
+  notifyCadenceTaskSynced,
+  cadenceExternalPauseVersion,
+} = useCadenceFocusState()
 const ready = ref(false)
 const tomatoTaskId = ref<string | null>(null)
 const workspaceRef = ref<InstanceType<typeof CadenceWorkspace> | null>(null)
-
-const PAUSE_DEDUPE_MS = 2000
-let lastPauseWriteMs = 0
+const syncError = ref('')
+let unmounted = false
 
 onMounted(async () => {
-  tomatoTaskId.value = await ensureShadowTask(props.libraryTaskId, props.libraryTaskTitle)
+  const shadowId = await ensureShadowTask(props.libraryTaskId, props.libraryTaskTitle)
+  if (unmounted) return
+  tomatoTaskId.value = shadowId
   ready.value = true
+})
+
+onUnmounted(() => {
+  unmounted = true
 })
 
 watch(cadenceExternalPauseVersion, () => {
   workspaceRef.value?.pauseTimer()
 })
 
-async function onLibraryFocusStart() {
-  try {
-    await updateTask(props.libraryTaskId, {
-      status: 'doing',
-      message: '开始专注',
-    })
-    notifyCadenceTaskSynced()
-  } catch (e) {
-    console.error('Failed to sync focus start to task library', e)
-  }
+function onLibraryFocusStart() {
+  const taskId = props.libraryTaskId
+  return enqueueCadenceTaskSync(taskId, async () => {
+    const currentStatus = cadenceTarget.value?.id === taskId ? cadenceTargetStatus.value : null
+    if (currentStatus === 'doing') return
+
+    markCadenceMutation()
+    syncError.value = ''
+    try {
+      await updateTask(taskId, {
+        status: 'doing',
+        message: currentStatus === 'paused' ? '继续专注' : '开始专注',
+      })
+      if (cadenceTarget.value?.id === taskId) {
+        cadenceTargetStatus.value = 'doing'
+      }
+      notifyCadenceTaskSynced()
+    } catch (e) {
+      syncError.value = e instanceof Error ? e.message : '同步开始状态失败'
+      console.error('Failed to sync focus start to task library', e)
+    }
+  })
 }
 
-async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
-  const now = Date.now()
-  if (now - lastPauseWriteMs < PAUSE_DEDUPE_MS) return
-  lastPauseWriteMs = now
+function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
+  const taskId = props.libraryTaskId
+  return enqueueCadenceTaskSync(taskId, async () => {
+    const currentStatus = cadenceTarget.value?.id === taskId ? cadenceTargetStatus.value : null
+    if (!payload.recordedRound && currentStatus === 'paused') return
 
-  let message = '暂停'
-  if (payload.recordedRound && payload.completedRounds != null && payload.durationMinutes != null) {
-    message = `完成第 ${payload.completedRounds} 轮专注（${payload.durationMinutes} 分钟），暂停`
-  }
+    let message = '暂停'
+    if (payload.recordedRound && payload.completedRounds != null && payload.durationMinutes != null) {
+      message = `完成第 ${payload.completedRounds} 轮专注（${payload.durationMinutes} 分钟），暂停`
+    }
 
-  try {
-    await updateTask(props.libraryTaskId, {
-      status: 'paused',
-      message,
-    })
-    notifyCadenceTaskSynced()
-  } catch (e) {
-    console.error('Failed to sync pause to task library', e)
-  }
+    markCadenceMutation()
+    syncError.value = ''
+    try {
+      await updateTask(taskId, {
+        status: 'paused',
+        message,
+      })
+      if (cadenceTarget.value?.id === taskId) {
+        cadenceTargetStatus.value = 'paused'
+      }
+      notifyCadenceTaskSynced()
+    } catch (e) {
+      syncError.value = e instanceof Error ? e.message : '同步暂停状态失败'
+      console.error('Failed to sync pause to task library', e)
+    }
+  })
 }
 </script>
 
@@ -77,6 +108,7 @@ async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
       </div>
       <button type="button" class="btn" @click="emit('close')">返回</button>
     </header>
+    <p v-if="syncError" class="state error" role="alert">{{ syncError }}</p>
     <ClientOnly>
       <CadenceWorkspace
         v-if="ready && tomatoTaskId"
@@ -137,5 +169,11 @@ async function onLibraryEnterPaused(payload: LibraryEnterPausedPayload) {
 .state {
   padding: 1rem;
   color: var(--muted);
+}
+
+.state.error {
+  margin: 0;
+  padding: 0.65rem 1rem 0;
+  color: #f86a6a;
 }
 </style>
