@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index } from 'drizzle-orm/sqlite-core'
+import { pgTable, text, jsonb, timestamp, index } from 'drizzle-orm/pg-core'
 
 export const taskStatuses = ['todo', 'doing', 'paused', 'done', 'cancelled'] as const
 export type TaskStatus = (typeof taskStatuses)[number]
@@ -6,22 +6,25 @@ export type TaskStatus = (typeof taskStatuses)[number]
 export const taskPriorities = ['low', 'medium', 'high'] as const
 export type TaskPriority = (typeof taskPriorities)[number]
 
-export const tasks = sqliteTable(
+export const tasks = pgTable(
   'tasks',
   {
     id: text('id').primaryKey(),
     title: text('title').notNull(),
     description: text('description'),
-    tags: text('tags', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    tags: jsonb('tags').$type<string[]>().notNull().default([]),
     status: text('status').notNull().default('todo'),
     priority: text('priority').notNull().default('medium'),
-    createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
-    updatedAt: integer('updated_at', { mode: 'timestamp' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [index('tasks_status_idx').on(table.status), index('tasks_updated_idx').on(table.updatedAt)],
+  (table) => [
+    index('tasks_status_idx').on(table.status),
+    index('tasks_updated_idx').on(table.updatedAt),
+  ],
 )
 
-export const taskUpdates = sqliteTable(
+export const taskUpdates = pgTable(
   'task_updates',
   {
     id: text('id').primaryKey(),
@@ -30,7 +33,7 @@ export const taskUpdates = sqliteTable(
       .references(() => tasks.id, { onDelete: 'cascade' }),
     status: text('status'),
     message: text('message').notNull(),
-    createdAt: integer('created_at', { mode: 'timestamp' }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [index('task_updates_task_idx').on(table.taskId)],
 )

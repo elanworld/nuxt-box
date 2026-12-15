@@ -1,0 +1,159 @@
+{
+  "service": "nuxt-box",
+  "authHeader": "X-Gateway-Authorization",
+  "defaultPolicy": "deny-by-default (undeclared /api/* endpoints require valid gateway JWT and nuxt-box:admin scope)",
+  "basePathExamples": ["/", "/apps/nuxt-box/"],
+  "endpoints": [
+    {
+      "id": "health.check",
+      "method": "GET",
+      "path": "/api/health",
+      "permission": "public",
+      "requiredScopes": [],
+      "ownershipCheckMode": "none",
+      "description": "服务健康检查接口（供 Cloud Run 与外部网关探活使用，不返回业务数据）",
+      "responseSchema": {
+        "ok": "boolean",
+        "service": "string",
+        "baseURL": "string",
+        "database": "\"ok\" | \"error\""
+      }
+    },
+    {
+      "id": "tasks.list",
+      "method": "GET",
+      "path": "/api/tasks",
+      "permission": "private",
+      "requiredScopes": ["tasks:read"],
+      "resourceType": "task",
+      "resourceIdLocation": "response.tasks[].id",
+      "ownershipCheckMode": "collection-filter",
+      "description": "查询任务列表（支持 status 与 tag 筛选）",
+      "responseSchema": {
+        "tasks": [
+          {
+            "id": "string",
+            "title": "string",
+            "description": "string | null",
+            "tags": "string[]",
+            "status": "\"todo\" | \"doing\" | \"paused\" | \"done\" | \"cancelled\"",
+            "priority": "\"low\" | \"medium\" | \"high\"",
+            "createdAt": "ISO-8601 string",
+            "updatedAt": "ISO-8601 string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tasks.create",
+      "method": "POST",
+      "path": "/api/tasks",
+      "permission": "private",
+      "requiredScopes": ["tasks:write"],
+      "resourceType": "task",
+      "resourceIdLocation": "response.task.id",
+      "ownershipCheckMode": "create-bind",
+      "description": "创建新任务并自动记录首条进展历史",
+      "responseSchema": {
+        "task": {
+          "id": "string",
+          "title": "string",
+          "description": "string | null",
+          "tags": "string[]",
+          "status": "\"todo\" | \"doing\" | \"paused\" | \"done\" | \"cancelled\"",
+          "priority": "\"low\" | \"medium\" | \"high\"",
+          "createdAt": "ISO-8601 string",
+          "updatedAt": "ISO-8601 string"
+        },
+        "updates": [
+          {
+            "id": "string",
+            "taskId": "string",
+            "status": "string | null",
+            "message": "string",
+            "createdAt": "ISO-8601 string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tasks.detail",
+      "method": "GET",
+      "path": "/api/tasks/:id",
+      "permission": "private",
+      "requiredScopes": ["tasks:read"],
+      "resourceType": "task",
+      "resourceIdLocation": "path.id | response.task.id",
+      "ownershipCheckMode": "resource-id",
+      "description": "获取单个任务详情及其全部进展历史",
+      "responseSchema": {
+        "task": {
+          "id": "string",
+          "title": "string",
+          "description": "string | null",
+          "tags": "string[]",
+          "status": "\"todo\" | \"doing\" | \"paused\" | \"done\" | \"cancelled\"",
+          "priority": "\"low\" | \"medium\" | \"high\"",
+          "createdAt": "ISO-8601 string",
+          "updatedAt": "ISO-8601 string"
+        },
+        "updates": [
+          {
+            "id": "string",
+            "taskId": "string",
+            "status": "string | null",
+            "message": "string",
+            "createdAt": "ISO-8601 string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tasks.update",
+      "method": "PATCH",
+      "path": "/api/tasks/:id",
+      "permission": "private",
+      "requiredScopes": ["tasks:write"],
+      "resourceType": "task",
+      "resourceIdLocation": "path.id | response.task.id",
+      "ownershipCheckMode": "resource-id",
+      "description": "更新任务字段或状态并追加进展历史记录",
+      "responseSchema": {
+        "task": {
+          "id": "string",
+          "title": "string",
+          "description": "string | null",
+          "tags": "string[]",
+          "status": "\"todo\" | \"doing\" | \"paused\" | \"done\" | \"cancelled\"",
+          "priority": "\"low\" | \"medium\" | \"high\"",
+          "createdAt": "ISO-8601 string",
+          "updatedAt": "ISO-8601 string"
+        },
+        "updates": [
+          {
+            "id": "string",
+            "taskId": "string",
+            "status": "string | null",
+            "message": "string",
+            "createdAt": "ISO-8601 string"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tasks.delete",
+      "method": "DELETE",
+      "path": "/api/tasks/:id",
+      "permission": "private",
+      "requiredScopes": ["tasks:write"],
+      "resourceType": "task",
+      "resourceIdLocation": "path.id | response.id",
+      "ownershipCheckMode": "resource-id",
+      "description": "删除指定任务及其级联进展历史",
+      "responseSchema": {
+        "ok": "boolean",
+        "id": "string"
+      }
+    }
+  ]
+}

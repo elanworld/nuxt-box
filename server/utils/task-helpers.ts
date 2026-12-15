@@ -1,8 +1,24 @@
 import { createError, type H3Event } from 'h3'
 import { and, eq, desc, inArray, sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
-import { tasks, taskUpdates, taskStatuses, taskPriorities, type TaskStatus, type TaskPriority } from '../database/schema'
-import { useSqliteDb } from './db'
+import {
+  tasks,
+  taskUpdates,
+  taskStatuses,
+  taskPriorities,
+  type TaskStatus,
+  type TaskPriority,
+} from '../database/schema'
+import { useAppDb } from './db'
+
+let lastTimestampMs = 0
+
+function nextMonotonicDate(): Date {
+  const now = Date.now()
+  const next = now > lastTimestampMs ? now : lastTimestampMs + 1
+  lastTimestampMs = next
+  return new Date(next)
+}
 
 export function isTaskStatus(value: unknown): value is TaskStatus {
   return typeof value === 'string' && (taskStatuses as readonly string[]).includes(value)
@@ -21,7 +37,7 @@ export function normalizeTaskTags(value: unknown): string[] | undefined {
 }
 
 export async function listTasks(event: H3Event, statusFilter?: TaskStatus | 'active' | 'all', tag?: string) {
-  const db = useSqliteDb(event)
+  const db = await useAppDb(event)
   let statusClause
   if (statusFilter === 'active' || statusFilter === undefined) {
     statusClause = inArray(tasks.status, ['todo', 'doing', 'paused'])
@@ -31,21 +47,24 @@ export async function listTasks(event: H3Event, statusFilter?: TaskStatus | 'act
     statusClause = eq(tasks.status, statusFilter)
   }
 
-  const tagClause = tag === undefined ? undefined : sql`exists (
-    select 1 from json_each(${tasks.tags}) as task_tag where task_tag.value = ${tag}
-  )`
+  const tagClause = tag === undefined
+    ? undefined
+    : sql`exists (
+        select 1 from jsonb_array_elements_text(${tasks.tags}) as task_tag(value)
+        where task_tag.value = ${tag}
+      )`
 
   const rows = await db
     .select()
     .from(tasks)
     .where(and(statusClause, tagClause))
-    .orderBy(desc(tasks.updatedAt), desc(sql`rowid`))
+    .orderBy(desc(tasks.updatedAt), desc(tasks.id))
 
   return rows
 }
 
 export async function getTaskWithUpdates(event: H3Event, taskId: string) {
-  const db = useSqliteDb(event)
+  const db = await useAppDb(event)
   const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId)).limit(1)
   if (!task) {
     return null
@@ -54,7 +73,7 @@ export async function getTaskWithUpdates(event: H3Event, taskId: string) {
     .select()
     .from(taskUpdates)
     .where(eq(taskUpdates.taskId, taskId))
-    .orderBy(desc(taskUpdates.createdAt), desc(sql`rowid`))
+    .orderBy(desc(taskUpdates.createdAt), desc(taskUpdates.id))
   return { task, updates }
 }
 
@@ -69,8 +88,8 @@ export async function createTask(
     tags?: string[]
   },
 ) {
-  const db = useSqliteDb(event)
-  const now = new Date()
+  const db = await useAppDb(event)
+  const now = nextMonotonicDate()
   const id = nanoid()
   const status = input.status ?? 'todo'
   const priority = input.priority ?? 'medium'
@@ -82,24 +101,27 @@ export async function createTask(
     throw createError({ statusCode: 400, statusMessage: 'title is required' })
   }
 
-  await db.insert(tasks).values({
-    id,
-    title,
-    description: input.description?.trim() || null,
-    status,
-    priority,
-    tags: input.tags ?? [],
-    createdAt: now,
-    updatedAt: now,
-  })
-
   const updateMessage = input.message?.trim() || '任务已创建'
-  await db.insert(taskUpdates).values({
-    id: nanoid(),
-    taskId: id,
-    status,
-    message: updateMessage,
-    createdAt: now,
+
+  await db.transaction(async (tx) => {
+    await tx.insert(tasks).values({
+      id,
+      title,
+      description: input.description?.trim() || null,
+      status,
+      priority,
+      tags: input.tags ?? [],
+      createdAt: now,
+      updatedAt: now,
+    })
+
+    await tx.insert(taskUpdates).values({
+      id: nanoid(),
+      taskId: id,
+      status,
+      message: updateMessage,
+      createdAt: now,
+    })
   })
 
   return getTaskWithUpdates(event, id)
@@ -117,8 +139,8 @@ export async function updateTask(
     tags?: string[]
   },
 ) {
-  const db = useSqliteDb(event)
-  const now = new Date()
+  const db = await useAppDb(event)
+  const now = nextMonotonicDate()
   const message = input.message.trim()
   if (!message) {
     throw createError({ statusCode: 400, statusMessage: 'message is required' })
@@ -153,20 +175,22 @@ export async function updateTask(
     patch.priority = input.priority
   }
 
-  await db.update(tasks).set(patch).where(eq(tasks.id, taskId))
-  await db.insert(taskUpdates).values({
-    id: nanoid(),
-    taskId,
-    status: input.status ?? existing.task.status,
-    message,
-    createdAt: now,
+  await db.transaction(async (tx) => {
+    await tx.update(tasks).set(patch).where(eq(tasks.id, taskId))
+    await tx.insert(taskUpdates).values({
+      id: nanoid(),
+      taskId,
+      status: input.status ?? existing.task.status,
+      message,
+      createdAt: now,
+    })
   })
 
   return getTaskWithUpdates(event, taskId)
 }
 
 export async function deleteTask(event: H3Event, taskId: string) {
-  const db = useSqliteDb(event)
+  const db = await useAppDb(event)
   const existing = await getTaskWithUpdates(event, taskId)
   if (!existing) {
     throw createError({ statusCode: 404, statusMessage: 'Task not found' })

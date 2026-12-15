@@ -1,44 +1,77 @@
-import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 
-const sitesBuild = process.env.NUXT_SITES_BUILD === '1'
+const DEFAULT_APP_BASE_URL = '/apps/nuxt-box/'
+const DEFAULT_APP_ENTRY_URL = 'https://www.xianneng.top/apps/nuxt-box/'
+
+function normalizeBaseUrl(raw?: string): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) {
+    return DEFAULT_APP_BASE_URL
+  }
+  if (trimmed === '/') {
+    return '/'
+  }
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+  const collapsed = withLeading.replace(/\/+/g, '/')
+  const normalized = collapsed.endsWith('/') ? collapsed : `${collapsed}/`
+  if (normalized === '/task-library/') {
+    return DEFAULT_APP_BASE_URL
+  }
+  return normalized
+}
+
+const appBaseUrl = normalizeBaseUrl(process.env.NUXT_APP_BASE_URL)
+// Ensure Nitro dev/build runtimeConfig does not inherit stale /task-library/ from container env
+if (process.env.NUXT_APP_BASE_URL?.trim().replace(/\/+$/, '') === '/task-library') {
+  process.env.NUXT_APP_BASE_URL = DEFAULT_APP_BASE_URL
+}
 
 // https://nuxt.com/docs/api/configuration/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
-  devtools: { enabled: process.env.NODE_ENV !== 'production' },
+  devtools: { enabled: false },
   future: { compatibilityVersion: 4 },
   srcDir: 'app',
   css: ['~/assets/cadence.css'],
-  alias: {
-    '#task-node-db': fileURLToPath(new URL(sitesBuild ? './server/database/drivers/db-sites.ts' : './server/database/drivers/db-node.ts', import.meta.url)),
+  devServer: {
+    host: '0.0.0.0',
+    port: 3000,
   },
   app: {
-    baseURL: process.env.NUXT_APP_BASE_URL || '/task-library/',
+    baseURL: appBaseUrl,
     head: {
       title: '任务库',
-      meta: [{ name: 'viewport', content: 'width=device-width, initial-scale=1' }],
+      meta: [
+        { name: 'viewport', content: 'width=device-width, initial-scale=1' },
+        { name: 'description', content: 'Nuxt 4 + PostgreSQL 任务库与专注节律服务' },
+        { property: 'og:title', content: '任务库' },
+        { property: 'og:description', content: 'Nuxt 4 + PostgreSQL 任务库与专注节律服务' },
+      ],
     },
   },
   runtimeConfig: {
-    sqlitePath: './data/tasks.db',
+    databaseUrl: process.env.DATABASE_URL || '',
+    appEntryUrl: process.env.APP_ENTRY_URL || DEFAULT_APP_ENTRY_URL,
+    gatewayJwtPublicKey: process.env.GATEWAY_JWT_PUBLIC_KEY || '',
+    gatewayJwtAlgorithms: process.env.GATEWAY_JWT_ALGORITHMS || 'EdDSA',
+    gatewayJwtIssuer: process.env.GATEWAY_JWT_ISSUER || 'https://www.xianneng.top',
+    gatewayJwtAudience: process.env.GATEWAY_JWT_AUDIENCE || 'nuxt-box',
     public: {},
   },
   nitro: {
     experimental: {
       asyncContext: true,
     },
-    preset: process.env.NUXT_NITRO_PRESET || 'node-server',
+    preset: 'node-server',
     externals: {
       inline: ['drizzle-orm'],
-      external: ['better-sqlite3'],
+      external: ['pg', '@electric-sql/pglite'],
     },
-    moduleSideEffects: sitesBuild ? [] : ['better-sqlite3'],
   },
   vite: {
     plugins: [tailwindcss()],
     optimizeDeps: {
-      exclude: ['better-sqlite3'],
+      exclude: ['pg', '@electric-sql/pglite'],
     },
   },
 })

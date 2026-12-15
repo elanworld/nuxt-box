@@ -3,8 +3,8 @@ import { defineConfig } from 'drizzle-kit'
 export default defineConfig({
   schema: './server/database/schema.ts',
   out: './drizzle',
-  dialect: 'sqlite',
+  dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.SQLITE_PATH || './data/tasks.db',
+    url: process.env.DATABASE_URL || 'postgresql://postgres:postgres@127.0.0.1:5432/nuxt_box',
   },
 })

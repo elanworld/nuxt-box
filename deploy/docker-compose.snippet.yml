@@ -1,13 +1,18 @@
-  # Service name may stay task-library on prod; only the image reference changes after migration.
-  task-library:
+  nuxt-box:
     image: ${DOCKER_HUB_USER:-alanwoods}/nuxt-box-node:latest
-    container_name: task-library
+    container_name: nuxt-box
     ports:
-      - "127.0.0.1:8083:3000"
+      - "127.0.0.1:8083:8080"
     restart: unless-stopped
     environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8080
       TZ: Asia/Shanghai
-      SQLITE_PATH: /data/tasks.db
-      NUXT_APP_BASE_URL: /task-library/
-    volumes:
-      - /data/task-library:/data
+      NUXT_APP_BASE_URL: /apps/nuxt-box/
+      DATABASE_URL: ${DATABASE_URL}
+      APP_ENTRY_URL: ${APP_ENTRY_URL}
+      GATEWAY_JWT_PUBLIC_KEY: ${GATEWAY_JWT_PUBLIC_KEY}
+      GATEWAY_JWT_ALGORITHMS: EdDSA
+      GATEWAY_JWT_ISSUER: ${GATEWAY_JWT_ISSUER}
+      GATEWAY_JWT_AUDIENCE: ${GATEWAY_JWT_AUDIENCE}

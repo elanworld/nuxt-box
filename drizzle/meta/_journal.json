@@ -1,19 +1,12 @@
 {
   "version": "7",
-  "dialect": "sqlite",
+  "dialect": "postgresql",
   "entries": [
     {
       "idx": 0,
-      "version": "6",
-      "when": 1795505038633,
-      "tag": "0000_init",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "6",
-      "when": 1795511661133,
-      "tag": "0001_task_tags",
+      "version": "7",
+      "when": 1797177310002,
+      "tag": "0000_tricky_bulldozer",
       "breakpoints": true
     }
   ]

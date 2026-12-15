@@ -1,0 +1,8 @@
+{
+  "name": "nuxt-box",
+  "description": "Nuxt 4 + PostgreSQL 任务库与专注节律服务",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

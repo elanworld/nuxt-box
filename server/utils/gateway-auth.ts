@@ -1,285 +1,409 @@
-import type { H3Event } from 'h3'
+import { randomBytes } from 'node:crypto'
+import { importSPKI, jwtVerify, SignJWT, type JWTPayload, type KeyLike } from 'jose'
+import {
+  getGatewayAuthSettings,
+  isProductionRuntime,
+  type GatewayAuthRuntimeSettings,
+} from './config'
+import {
+  DEFAULT_UNDECLARED_API_SCOPES,
+  isApiRequestPath,
+  isStaticAssetPath,
+  matchApiPermission,
+  PAGE_ACCESS_ALLOWED_SCOPES,
+  stripBaseUrl,
+  type ApiPermissionEntry,
+} from './api-permissions'
 
-export const NUXT_BOX_CANONICAL_ENTRY = 'https://www.xianneng.top/apps/nuxt-box/'
-const CLOCK_SKEW_SECONDS = 5
-const MAX_TOKEN_TTL_SECONDS = 60
-const MAX_REPLAY_CACHE_ENTRIES = 20_000
+export const GATEWAY_AUTH_HEADER = 'x-gateway-authorization'
 
-const IDENTITY_HEADERS = [
-  'userinfo',
-  'x-forwarded-user',
-  'x-forwarded-email',
-  'x-forwarded-preferred-username',
-  'x-auth-request-user',
-  'x-auth-request-email',
-  'x-user',
-  'x-user-id',
-  'x-app-user',
-  'x-guest-id',
-  'x-gateway-identity',
-  'x-forwarded-access-token',
-  'x-app-id',
-]
-
-export interface GatewayIdentity {
-  sub: string
-  kind: 'appuser' | 'guest' | 'anonymous'
-  id?: string
-  iat: number
+export interface GatewayAuthContext {
+  sub?: string
+  iss: string
+  aud: string | string[]
+  scopes: string[]
   exp: number
+  iat?: number
+  jti?: string
+  isDevPreviewToken: boolean
+  claims: JWTPayload
 }
 
-export interface GatewayJwtConfig {
-  issuer: string
-  audience: string
-  publicKeyPem: string
-}
-
-export type GatewayAuthDecision =
-  | { action: 'pass' }
-  | { action: 'authorized'; identity: GatewayIdentity }
-  | { action: 'redirect'; location: string }
-  | { action: 'reject'; statusCode: number; statusMessage: string }
-
-function requiredEnvironment(name: string) {
-  const value = process.env[name]?.trim()
-  if (!value) throw new Error(`Missing ${name}`)
-  return value
-}
-
-export function gatewaySecurityEnabled() {
-  const mode = process.env.NUXT_BOX_GATEWAY_AUTH_MODE
-  if (process.env.K_SERVICE) return true
-  if (!mode) return false
-  if (mode === 'required') return true
-  throw new Error('NUXT_BOX_GATEWAY_AUTH_MODE must be "required" when set')
-}
-
-export function loadGatewayJwtConfig(): GatewayJwtConfig {
-  return {
-    issuer: requiredEnvironment('NUXT_BOX_GATEWAY_ISSUER'),
-    audience: requiredEnvironment('NUXT_BOX_GATEWAY_AUDIENCE'),
-    publicKeyPem: requiredEnvironment('NUXT_BOX_GATEWAY_PUBLIC_KEY_PEM'),
-  }
-}
-
-export function clearUntrustedIdentityHeaders(event: H3Event) {
-  const headers = event.node.req.headers
-  for (const name of IDENTITY_HEADERS) delete headers[name]
-  const rawHeaders = event.node.req.rawHeaders
-  if (rawHeaders) {
-    const sanitized: string[] = []
-    for (let i = 0; i + 1 < rawHeaders.length; i += 2) {
-      if (!IDENTITY_HEADERS.includes(rawHeaders[i].toLowerCase())) sanitized.push(rawHeaders[i], rawHeaders[i + 1])
+export type AuthDecision =
+  | {
+      action: 'allow'
+      auth?: GatewayAuthContext
+      permission?: ApiPermissionEntry | null
     }
-    event.node.req.rawHeaders = sanitized
+  | {
+      action: 'redirect'
+      statusCode: 302
+      location: string
+      reason: string
+    }
+  | {
+      action: 'reject'
+      statusCode: 401 | 403 | 503
+      code: string
+      message: string
+    }
+
+const publicKeyCache = new Map<string, Promise<KeyLike>>()
+let devPreviewKeyMaterial: Uint8Array | null = null
+
+function getDevPreviewSecretBytes(): Uint8Array {
+  if (isProductionRuntime()) {
+    throw new Error('Development preview JWT signing is strictly forbidden in production')
   }
-}
-
-function decodeBase64Url(segment: string) {
-  if (!segment || !/^[A-Za-z0-9_-]+$/.test(segment) || segment.length % 4 === 1) {
-    throw new Error('Invalid base64url segment')
+  if (!devPreviewKeyMaterial) {
+    devPreviewKeyMaterial = randomBytes(32)
   }
-  const base64 = segment.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (segment.length % 4)) % 4)
-  const binary = atob(base64)
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
+  return devPreviewKeyMaterial
 }
 
-function decodeJson(segment: string) {
-  return JSON.parse(new TextDecoder().decode(decodeBase64Url(segment))) as Record<string, unknown>
-}
-
-function isAllowedSubject(sub: unknown): sub is string {
-  if (sub === 'anonymous') return true
-  if (typeof sub !== 'string') return false
-  return /^appuser:[1-9][0-9]{0,19}$/.test(sub) || /^guest:[A-Za-z0-9_-]{22,128}$/.test(sub)
-}
-
-function identityFromSubject(sub: string, iat: number, exp: number): GatewayIdentity {
-  if (sub === 'anonymous') return { sub, kind: 'anonymous', iat, exp }
-  if (sub.startsWith('appuser:')) return { sub, kind: 'appuser', id: sub.slice('appuser:'.length), iat, exp }
-  return { sub, kind: 'guest', id: sub.slice('guest:'.length), iat, exp }
-}
-
-function decodePemPublicKey(pem: string) {
-  const normalized = pem.replace(/\\n/g, '\n').trim()
-  const match = normalized.match(/^-----BEGIN PUBLIC KEY-----\s*([A-Za-z0-9+/=\s]+)\s*-----END PUBLIC KEY-----$/)
-  if (!match) throw new Error('NUXT_BOX_GATEWAY_PUBLIC_KEY_PEM must be a SPKI public-key PEM')
-  const body = match[1].replace(/\s/g, '')
-  if (!body || body.length % 4 === 1 || !/^[A-Za-z0-9+/]+={0,2}$/.test(body)) {
-    throw new Error('Invalid public-key PEM encoding')
+export function extractGatewayToken(headerValue?: string | string[] | null): string | null {
+  const raw = Array.isArray(headerValue) ? headerValue[0] : headerValue
+  if (!raw || typeof raw !== 'string') {
+    return null
   }
-  const binary = atob(body)
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0))
-}
-
-let cachedPem: string | undefined
-let cachedKey: Promise<CryptoKey> | undefined
-const seenSignatures = new Map<string, number>()
-let lastReplayPruneSecond = 0
-
-function importPublicKey(pem: string) {
-  if (cachedPem !== pem || !cachedKey) {
-    cachedPem = pem
-    cachedKey = crypto.subtle.importKey('spki', decodePemPublicKey(pem), { name: 'Ed25519' }, false, ['verify'])
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return null
   }
-  return cachedKey
+  const bearerMatch = trimmed.match(/^Bearer\s+(.+)$/i)
+  if (bearerMatch) {
+    const token = bearerMatch[1].trim()
+    return token.length > 0 ? token : null
+  }
+  // Allow compact JWS format directly if gateway omits "Bearer " prefix
+  if (/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(trimmed)) {
+    return trimmed
+  }
+  return null
 }
 
-export async function assertGatewayJwtConfig(config: GatewayJwtConfig) {
-  const key = await importPublicKey(config.publicKeyPem)
-  if (key.algorithm.name !== 'Ed25519') throw new Error('Gateway key must be Ed25519')
+export function parseScopesFromPayload(payload: JWTPayload): string[] {
+  const collected = new Set<string>()
+  const candidates = [payload.scope, payload.scopes, payload.scp]
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string') {
+      for (const token of candidate.split(/[\s,]+/)) {
+        const clean = token.trim()
+        if (clean) collected.add(clean)
+      }
+    } else if (Array.isArray(candidate)) {
+      for (const item of candidate) {
+        if (typeof item === 'string' && item.trim()) {
+          collected.add(item.trim())
+        }
+      }
+    }
+  }
+  return [...collected]
+}
+
+export function scopeSatisfies(grantedScope: string, requiredScope: string): boolean {
+  if (grantedScope === '*' || grantedScope === 'nuxt-box:*') {
+    return true
+  }
+  if (grantedScope === requiredScope) {
+    return true
+  }
+  if (grantedScope.endsWith(':*')) {
+    const prefix = grantedScope.slice(0, -1)
+    return requiredScope.startsWith(prefix)
+  }
+  return false
+}
+
+export function hasRequiredScopes(
+  grantedScopes: string[],
+  requiredScopes: string[],
+  mode: 'all' | 'any' = 'all',
+): boolean {
+  if (requiredScopes.length === 0) {
+    return true
+  }
+  if (grantedScopes.length === 0) {
+    return false
+  }
+  if (mode === 'any') {
+    return requiredScopes.some((req) => grantedScopes.some((g) => scopeSatisfies(g, req)))
+  }
+  return requiredScopes.every((req) => grantedScopes.some((g) => scopeSatisfies(g, req)))
+}
+
+async function resolveVerificationKey(
+  settings: GatewayAuthRuntimeSettings,
+  algHint?: string,
+): Promise<KeyLike> {
+  if (settings.jwtPublicKey) {
+    const cacheKey = `${algHint || settings.jwtAlgorithms[0]}::${settings.jwtPublicKey}`
+    let cached = publicKeyCache.get(cacheKey)
+    if (!cached) {
+      cached = importSPKI(settings.jwtPublicKey, algHint || settings.jwtAlgorithms[0] || 'EdDSA')
+      publicKeyCache.set(cacheKey, cached)
+    }
+    return cached
+  }
+  throw new Error('GATEWAY_JWT_PUBLIC_KEY is not configured')
+}
+
+export class GatewayAuthError extends Error {
+  readonly code: string
+  readonly statusCode: 401 | 503
+
+  constructor(code: string, message: string, statusCode: 401 | 503 = 401) {
+    super(message)
+    this.name = 'GatewayAuthError'
+    this.code = code
+    this.statusCode = statusCode
+  }
 }
 
 export async function verifyGatewayJwt(
   token: string,
-  config: GatewayJwtConfig,
-  method: string,
-  pathname: string,
-  nowSeconds = Math.floor(Date.now() / 1000),
-): Promise<GatewayIdentity | null> {
+  settings: GatewayAuthRuntimeSettings,
+  options: { isDevPreviewToken?: boolean; overrideKey?: Uint8Array } = {},
+): Promise<GatewayAuthContext> {
+  if (!settings.jwtIssuer || !settings.jwtAudience) {
+    throw new GatewayAuthError(
+      'GATEWAY_AUTH_MISCONFIGURED',
+      'Gateway JWT issuer or audience is not configured on the server',
+      503,
+    )
+  }
+
+  if (!options.overrideKey && !settings.jwtPublicKey) {
+    throw new GatewayAuthError(
+      'GATEWAY_AUTH_MISCONFIGURED',
+      'GATEWAY_JWT_PUBLIC_KEY is not configured on the server',
+      503,
+    )
+  }
+
+  // Extract header algorithm safely before verification to pick correct SPKI algorithm
+  let headerAlg: string | undefined
   try {
-    const parts = token.split('.')
-    if (parts.length !== 3) return null
-    const [encodedHeader, encodedPayload, encodedSignature] = parts
-    const header = decodeJson(encodedHeader)
-    if (header.alg !== 'EdDSA' || (header.typ !== undefined && header.typ !== 'JWT')) return null
-    if (Object.keys(header).some((key) => !['alg', 'typ'].includes(key))) return null
-
-    const claims = decodeJson(encodedPayload)
-    const allowedClaims = ['iss', 'aud', 'sub', 'iat', 'exp', 'jti', 'method', 'path']
-    if (Object.keys(claims).some((key) => !allowedClaims.includes(key))) return null
-    if (claims.iss !== config.issuer || claims.aud !== config.audience) return null
-    if (claims.method !== method || claims.path !== pathname) return null
-    if (!isAllowedSubject(claims.sub)) return null
-    if (!Number.isSafeInteger(claims.iat) || !Number.isSafeInteger(claims.exp)) return null
-
-    const iat = claims.iat as number
-    const exp = claims.exp as number
-    if (exp <= iat || exp - iat > MAX_TOKEN_TTL_SECONDS) return null
-    if (iat > nowSeconds + CLOCK_SKEW_SECONDS || exp <= nowSeconds - CLOCK_SKEW_SECONDS) return null
-    if (!/^[A-Z]+$/.test(method) || !pathname.startsWith('/') || /[?#\\]/.test(pathname)) return null
-
-    const signature = decodeBase64Url(encodedSignature)
-    if (signature.length !== 64) return null
-    // JWT base64url segments must use zero padding bits. Alternate encodings
-    // of the same signature would otherwise bypass the replay check.
-    if (!'AQgw'.includes(encodedSignature.at(-1) ?? '')) return null
-    const key = await importPublicKey(config.publicKeyPem)
-    const signingInput = new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`)
-    const valid = await crypto.subtle.verify({ name: 'Ed25519' }, key, signature, signingInput)
-    if (!valid) return null
-
-    if (nowSeconds > lastReplayPruneSecond) {
-      for (const [seenSignature, seenExp] of seenSignatures) {
-        if (seenExp <= nowSeconds - CLOCK_SKEW_SECONDS) seenSignatures.delete(seenSignature)
-      }
-      lastReplayPruneSecond = nowSeconds
+    const [rawHeader] = token.split('.')
+    if (!rawHeader) {
+      throw new Error('Invalid JWT structure')
     }
-    if (seenSignatures.has(encodedSignature) || seenSignatures.size >= MAX_REPLAY_CACHE_ENTRIES) return null
-    seenSignatures.set(encodedSignature, exp)
-    return identityFromSubject(claims.sub, iat, exp)
-  } catch {
-    return null
+    const decoded = JSON.parse(Buffer.from(rawHeader, 'base64url').toString('utf8')) as { alg?: unknown }
+    if (typeof decoded.alg !== 'string' || !settings.jwtAlgorithms.includes(decoded.alg)) {
+      throw new GatewayAuthError('INVALID_TOKEN_ALG', 'JWT algorithm is not permitted', 401)
+    }
+    headerAlg = decoded.alg
+  } catch (err) {
+    if (err instanceof GatewayAuthError) throw err
+    throw new GatewayAuthError('MALFORMED_TOKEN', 'Malformed gateway JWT header', 401)
   }
-}
 
-export function gatewayAuthorizationHeader(request: { rawHeaders?: string[]; headers: Record<string, unknown> }) {
-  const raw = request.rawHeaders ?? []
-  const values: string[] = []
-  for (let i = 0; i + 1 < raw.length; i += 2) {
-    if (raw[i].toLowerCase() === 'x-gateway-authorization') values.push(raw[i + 1])
-  }
-  if (raw.length > 0) return values.length === 0 ? { kind: 'missing' as const } : values.length === 1 && values[0] ? { kind: 'single' as const, value: values[0] } : { kind: 'invalid' as const }
-  const value = request.headers['x-gateway-authorization']
-  if (value === undefined) return { kind: 'missing' as const }
-  return typeof value === 'string' && value.length > 0 && !value.includes(',')
-    ? { kind: 'single' as const, value }
-    : { kind: 'invalid' as const }
-}
-
-export function parseGatewayBearerHeader(value: string) {
-  const match = /^Bearer ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)$/i.exec(value)
-  return match?.[1] ?? null
-}
-
-function isSafePageSuffix(suffix: string) {
-  if (suffix === '/') return true
-  if (/^\/tasks\/[A-Za-z0-9_-]{1,128}$/.test(suffix)) return true
-  if (suffix === '/favicon.ico' || suffix === '/robots.txt') return true
-  if (/^\/_nuxt(?:\/[A-Za-z0-9._~!$&'()*+,;=:@%-]+)+$/.test(suffix)) return true
-  return false
-}
-
-export function canonicalPageRedirect(pathname: string, requestHost: string) {
-  const canonical = new URL(NUXT_BOX_CANONICAL_ENTRY)
-  if (requestHost.toLowerCase().split(':')[0] === canonical.hostname.toLowerCase()) return null
-
-  let suffix: string | undefined
-  const prefixes = ['/apps/nuxt-box', '/task-library']
-  if (pathname === '/') suffix = '/'
-  for (const prefix of prefixes) {
-    if (pathname === prefix || pathname === `${prefix}/`) suffix = '/'
-    else if (pathname.startsWith(`${prefix}/`)) suffix = pathname.slice(prefix.length)
-  }
-  if (!suffix || !isSafePageSuffix(suffix)) return null
-  return new URL(suffix.slice(1), canonical).toString()
-}
-
-function requestPathname(requestUrl: string | undefined) {
-  if (!requestUrl || !requestUrl.startsWith('/') || requestUrl.startsWith('//')) return null
+  let key: Uint8Array | KeyLike
   try {
-    const url = new URL(requestUrl, 'http://nuxt-box.internal')
-    const question = requestUrl.indexOf('?')
-    const rawPath = question < 0 ? requestUrl : requestUrl.slice(0, question)
-    if (rawPath.includes('#') || rawPath.includes('\\')) return null
-    return url.origin === 'http://nuxt-box.internal' && url.pathname === rawPath ? rawPath : null
+    key = options.overrideKey ?? (await resolveVerificationKey(settings, headerAlg))
   } catch {
-    return null
+    console.error(`[auth] Failed to load gateway verification key for alg=${headerAlg}`)
+    throw new GatewayAuthError(
+      'GATEWAY_KEY_INVALID',
+      'Gateway JWT verification key is invalid or misconfigured on the server',
+      503,
+    )
+  }
+
+  let payload: JWTPayload
+  try {
+    const verified = await jwtVerify(token, key, {
+      issuer: settings.jwtIssuer,
+      audience: settings.jwtAudience,
+      algorithms: settings.jwtAlgorithms,
+      clockTolerance: settings.clockToleranceSec,
+      requiredClaims: ['exp', 'iss', 'aud'],
+    })
+    payload = verified.payload
+  } catch {
+    throw new GatewayAuthError('INVALID_GATEWAY_TOKEN', 'Gateway JWT verification failed', 401)
+  }
+
+  if (typeof payload.exp !== 'number') {
+    throw new GatewayAuthError('MISSING_EXP_CLAIM', 'Gateway JWT must contain exp claim', 401)
+  }
+
+  const scopes = parseScopesFromPayload(payload)
+  if (scopes.length === 0) {
+    throw new GatewayAuthError('MISSING_SCOPE_CLAIM', 'Gateway JWT must contain authorization scope', 401)
+  }
+
+  return {
+    sub: typeof payload.sub === 'string' ? payload.sub : undefined,
+    iss: String(payload.iss),
+    aud: payload.aud as string | string[],
+    scopes,
+    exp: payload.exp,
+    iat: typeof payload.iat === 'number' ? payload.iat : undefined,
+    jti: typeof payload.jti === 'string' ? payload.jti : undefined,
+    isDevPreviewToken: Boolean(options.isDevPreviewToken),
+    claims: payload,
   }
 }
 
-export async function decideGatewayAuth(event: H3Event): Promise<GatewayAuthDecision> {
-  let enabled: boolean
-  try {
-    enabled = gatewaySecurityEnabled()
-  } catch {
-    return { action: 'reject', statusCode: 503, statusMessage: 'Gateway authentication is misconfigured' }
+export async function mintDevPreviewToken(
+  scopes: string[] = ['nuxt-box:access', 'tasks:read', 'tasks:write'],
+): Promise<{ token: string; settings: GatewayAuthRuntimeSettings; key: Uint8Array }> {
+  if (isProductionRuntime()) {
+    throw new Error('Development preview JWT minting is strictly forbidden in production')
   }
-  if (!enabled) return { action: 'pass' }
+  const key = getDevPreviewSecretBytes()
+  const settings: GatewayAuthRuntimeSettings = {
+    jwtIssuer: 'dev-preview-gateway',
+    jwtAudience: 'nuxt-box',
+    jwtAlgorithms: ['HS256'],
+    clockToleranceSec: 30,
+    devPreviewAuthEnabled: true,
+  }
+  const token = await new SignJWT({
+    scope: scopes.join(' '),
+    env: 'development-preview',
+  })
+    .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
+    .setIssuer(settings.jwtIssuer!)
+    .setAudience(settings.jwtAudience!)
+    .setSubject('dev-preview-user')
+    .setIssuedAt()
+    .setExpirationTime('10m')
+    .sign(key)
 
-  let config: GatewayJwtConfig
-  try {
-    config = loadGatewayJwtConfig()
-    await assertGatewayJwtConfig(config)
-  } catch {
-    return { action: 'reject', statusCode: 503, statusMessage: 'Gateway authentication is unavailable' }
+  return { token, settings, key }
+}
+
+export async function evaluateGatewayRequest(input: {
+  method: string
+  pathname: string
+  baseUrl: string
+  headerValue?: string | string[] | null
+  appEntryUrl?: string
+  env?: Record<string, string | undefined>
+}): Promise<AuthDecision> {
+  const appRelativePath = stripBaseUrl(input.pathname, input.baseUrl)
+  const isApi = isApiRequestPath(appRelativePath)
+
+  // Allow static assets (JS/CSS chunks, favicon, robots)
+  if (!isApi && isStaticAssetPath(appRelativePath)) {
+    return { action: 'allow', permission: null }
   }
 
-  clearUntrustedIdentityHeaders(event)
-  const request = event.node.req
-  const method = request.method ?? ''
-  const pathname = requestPathname(request.url)
-  if (!pathname || !/^[A-Z]+$/.test(method)) {
-    return { action: 'reject', statusCode: 400, statusMessage: 'Invalid request target' }
+  // Check API permission manifest for explicitly public routes (e.g. /api/health)
+  const matchedPermission = isApi ? matchApiPermission(input.method, appRelativePath) : null
+  if (isApi && matchedPermission?.permission === 'public') {
+    return { action: 'allow', permission: matchedPermission }
   }
 
-  const authorization = gatewayAuthorizationHeader(request)
-  if (authorization.kind === 'invalid') {
-    return { action: 'reject', statusCode: 400, statusMessage: 'Invalid gateway authorization header' }
-  }
-  if (authorization.kind === 'single') {
-    const token = parseGatewayBearerHeader(authorization.value)
-    if (!token) return { action: 'reject', statusCode: 400, statusMessage: 'Invalid gateway authorization scheme' }
-    const identity = await verifyGatewayJwt(token, config, method, pathname)
-    if (!identity) return { action: 'reject', statusCode: 401, statusMessage: 'Invalid gateway authorization' }
-    event.context.gatewayIdentity = identity
-    return { action: 'authorized', identity }
+  const settings = getGatewayAuthSettings(input.env)
+  const rawToken = extractGatewayToken(input.headerValue)
+
+  let authContext: GatewayAuthContext | null = null
+  let authFailure: { statusCode: 401 | 503; code: string; message: string } | null = null
+
+  if (rawToken) {
+    try {
+      authContext = await verifyGatewayJwt(rawToken, settings)
+    } catch (err) {
+      if (err instanceof GatewayAuthError) {
+        authFailure = { statusCode: err.statusCode, code: err.code, message: err.message }
+      } else {
+        authFailure = {
+          statusCode: 401,
+          code: 'INVALID_GATEWAY_TOKEN',
+          message: 'Gateway JWT verification failed',
+        }
+      }
+    }
+  } else if (settings.devPreviewAuthEnabled && (input.env?.NODE_ENV ?? process.env.NODE_ENV) !== 'production') {
+    // Development preview ONLY: mint and verify an ephemeral dev JWT through the real jose verifier
+    const devBundle = await mintDevPreviewToken()
+    authContext = await verifyGatewayJwt(devBundle.token, devBundle.settings, {
+      isDevPreviewToken: true,
+      overrideKey: devBundle.key,
+    })
+  } else {
+    authFailure = {
+      statusCode: 401,
+      code: 'MISSING_GATEWAY_TOKEN',
+      message: 'Missing X-Gateway-Authorization JWT header',
+    }
   }
 
-  if (method === 'GET' || method === 'HEAD') {
-    const target = canonicalPageRedirect(pathname, request.headers.host ?? '')
-    if (target) return { action: 'redirect', location: target }
+  // Handle missing or invalid gateway JWT
+  if (!authContext || authFailure) {
+    if (isApi) {
+      return {
+        action: 'reject',
+        statusCode: authFailure?.statusCode ?? 401,
+        code: authFailure?.code ?? 'UNAUTHORIZED',
+        message: authFailure?.message ?? 'Unauthorized gateway request',
+      }
+    }
+    // Page request without valid gateway authorization -> HTTP 302 redirect to APP_ENTRY_URL
+    if (input.appEntryUrl) {
+      return {
+        action: 'redirect',
+        statusCode: 302,
+        location: input.appEntryUrl,
+        reason: authFailure?.code ?? 'UNAUTHORIZED',
+      }
+    }
+    return {
+      action: 'reject',
+      statusCode: 401,
+      code: authFailure?.code ?? 'UNAUTHORIZED',
+      message: 'Unauthorized request (APP_ENTRY_URL is not configured for redirect)',
+    }
   }
-  return { action: 'reject', statusCode: 401, statusMessage: 'Gateway authorization required' }
+
+  // Enforce authorization scopes
+  if (isApi) {
+    // Undeclared API endpoints are protected by default
+    const requiredScopes = matchedPermission
+      ? matchedPermission.requiredScopes
+      : DEFAULT_UNDECLARED_API_SCOPES
+
+    if (!hasRequiredScopes(authContext.scopes, requiredScopes, 'all')) {
+      return {
+        action: 'reject',
+        statusCode: 403,
+        code: 'INSUFFICIENT_SCOPE',
+        message: `Insufficient gateway token scope; required: ${requiredScopes.join(', ')}`,
+      }
+    }
+
+    return {
+      action: 'allow',
+      auth: authContext,
+      permission: matchedPermission,
+    }
+  }
+
+  // Page requests require at least one application access or read scope
+  if (!hasRequiredScopes(authContext.scopes, PAGE_ACCESS_ALLOWED_SCOPES, 'any')) {
+    if (input.appEntryUrl) {
+      return {
+        action: 'redirect',
+        statusCode: 302,
+        location: input.appEntryUrl,
+        reason: 'INSUFFICIENT_PAGE_SCOPE',
+      }
+    }
+    return {
+      action: 'reject',
+      statusCode: 403,
+      code: 'INSUFFICIENT_SCOPE',
+      message: 'Gateway token lacks page access scope',
+    }
+  }
+
+  return {
+    action: 'allow',
+    auth: authContext,
+    permission: null,
+  }
 }

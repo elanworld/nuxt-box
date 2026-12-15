@@ -1,69 +1,27 @@
 # nuxt-box
 
-Nuxt 4 + SQLite + Drizzle 任务库（从 `dolphins-web/task-library` 迁出）。站点路径仍为 **`/task-library/`**，镜像与仓库名改为 **nuxt-box**。
+Nuxt 4 + Vue 3 + Nitro + Drizzle ORM + PostgreSQL 任务库与专注节律服务。
 
-## 三套构建目标
+## 运行与部署要点
 
-| 目标 | 命令 | 镜像 |
-| --- | --- | --- |
-| **Node SQLite（生产）** | `npm run build:node` + `Dockerfile.node` | `alanwoods/nuxt-box-node:latest` |
-| **Worker D1** | `npm run build:cloudflare-d1` + `wrangler deploy`（本地仅迁移/构建） | 见 `wrangler.toml.example` |
-| **Worker SQLite** | `Dockerfile.worker-sqlite` | `alanwoods/nuxt-box-worker-sqlite:latest` |
+- **技术栈**：Nuxt 4 / Vue 3 / Nitro (`node-server`) / Node.js 22 / Drizzle ORM / PostgreSQL。
+- **路径兼容**：通过 `NUXT_APP_BASE_URL` 配置基础路径，兼容根路径 `/` 与子路径 `/apps/nuxt-box/`。
+- **数据库**：生产环境通过 `DATABASE_URL` 连接 PostgreSQL，启动时自动执行安全的新增表/新增字段/新增索引迁移，自动拦截删表、删字段及危险类型变更；开发预览在未配置 `DATABASE_URL` 时自动使用独立本地测试 PostgreSQL（PGlite）。
+- **网关鉴权**：通过 Nitro 统一鉴权中间件读取 `X-Gateway-Authorization` JWT，校验签名、有效期、`iss`、`aud` 与 `scope`；未授权页面请求返回 `302` 跳转至 `APP_ENTRY_URL`，未授权 API 返回 `401`。
 
-## 鉴权
+完整环境变量清单、JWT 对接协议、API 权限清单与安全迁移流程见：
+- [`docs/GATEWAY-INTEGRATION.md`](docs/GATEWAY-INTEGRATION.md)
+- [`docs/api-permissions.json`](docs/api-permissions.json)
 
-- 应用内**没有单独的 Bot Token**。写接口 `POST/PATCH/DELETE /api/tasks` 与读接口一样，身份由站点 **Gin/Quarkus 网关** 下发（`Authorization` 头或 Cookie）。
-- 生产由 nginx `auth_request` 保护整段 `/task-library/`；勿再单独放开 `/task-library/api/bot/`（公网仍对该路径返回 404）。
-
-## 环境变量
-
-| 变量 | 说明 |
-| --- | --- |
-| `SQLITE_PATH` | Node 运行时 DB 路径（生产 `/data/tasks.db`） |
-| `NUXT_APP_BASE_URL` | 子路径，默认 `/task-library/` |
-| `PORT` / `HOST` | Node 监听；镜像默认 `3000` / `0.0.0.0`，Cloud Run 提供的 `PORT` 会覆盖默认端口。 |
-
-## Cloud Run through the site gateway
-
-Cloud Run automatically enables gateway verification when `K_SERVICE` is set. For a local or other hosted instance, set `NUXT_BOX_GATEWAY_AUTH_MODE=required` to enable the same fail-closed behavior. Do not set that mode to anything else. Missing or invalid verification configuration returns `503`; it never falls back to trusting forwarded identity headers.
-
-Configure these environment variables on the Cloud Run service:
-
-| Variable | Meaning |
-| --- | --- |
-| `NUXT_BOX_GATEWAY_ISSUER` | Exact expected JWT issuer (`iss`). |
-| `NUXT_BOX_GATEWAY_AUDIENCE` | Exact expected string audience (`aud`). |
-| `NUXT_BOX_GATEWAY_PUBLIC_KEY_PEM` | Ed25519 SPKI public-key PEM only; multiline PEM or PEM with literal `\n` newlines. |
-| `NUXT_APP_BASE_URL` | Use `/apps/nuxt-box/` so generated page and asset paths match the site gateway prefix. The non-Cloud Run default remains `/task-library/`. |
-
-The app accepts one `X-Gateway-Authorization: Bearer <compact-JWT>` header. The JWT must use EdDSA and contain exactly `iss`, `aud`, `sub`, `iat`, `exp`, `method`, and `path`. `path` is matched byte-for-byte against the incoming Node request pathname, including `/apps/nuxt-box/` (or the configured legacy base path) and excluding the query string. The token lifetime may not exceed 60 seconds; the verifier allows five seconds of clock skew. Subjects are restricted to `appuser:<positive-id>`, `guest:<at-least-22-character-base64url-random-id>`, or the signed literal `anonymous`.
-
-Before verification, the middleware removes `USERINFO`, forwarded-user/email, guest, app-id, and related identity headers. It only exposes the verified subject as `event.context.gatewayIdentity`; the existing site `Authorization` header is left intact for authenticated scripts. A verified token is accepted once per running instance. The in-memory replay cache is bounded and does not survive restarts or coordinate separate Cloud Run instances; global replay prevention would require a shared nonce store. Duplicate gateway authorization headers are rejected.
-
-Without a gateway token, safe GET/HEAD pages and static assets redirect to the fixed site entry `https://www.xianneng.top/apps/nuxt-box/`; only the root, task detail, Nuxt assets, favicon, and robots paths can be carried across. Queries are dropped. Requests already arriving on the canonical site host, APIs, writes, malformed tokens, and unknown paths are rejected instead of redirected. This prevents a redirect loop if the authenticated site gateway fails to attach a token.
-
-The Node image already binds `0.0.0.0` and uses `PORT`; Cloud Run injects its listening port. SQLite `/data/tasks.db` remains local to the container instance and is not a durable multi-instance Cloud Run database. D1 continues to require the Cloudflare Workers runtime binding and is not a Cloud Run adapter. A persistent database choice and adapter are still required before using Cloud Run for production data.
-
-## API（相对 `NUXT_APP_BASE_URL`）
-
-- `GET /api/tasks?status=active|done|all|…`
-- `GET /api/tasks/:id`
-- `POST /api/tasks` · `PATCH /api/tasks/:id` · `DELETE /api/tasks/:id`（页面与管理脚本均走此路径）
-
-## 本地开发与测试
+## 常用命令
 
 ```bash
-npm ci
-npm run build:node
-npm run test:api
-npm run test:worker-sqlite   # 需 Docker
+npm run dev                  # 开发预览（0.0.0.0:3000）
+npm run build:node           # 构建生产 Nitro node-server 产物
+npm run start                # 启动生产服务（监听 PORT，默认 3000 / 容器 8080）
+npm run db:generate          # 根据 server/database/schema.ts 生成 PostgreSQL 迁移 SQL
+npm run db:migrate:dry-run   # 预演数据库迁移计划（区分安全/危险变更）
+npm run db:migrate           # 执行安全迁移（拦截危险变更）
+npm run test:unit            # 运行鉴权、权限清单与安全迁移单元测试
+npm run test:api             # 运行构建后端 API + 网关鉴权冒烟测试
 ```
-
-## 镜像构建（Cursor / CI）
-
-```bash
-docker build -f Dockerfile.node -t alanwoods/nuxt-box-node:latest -t alanwoods/nuxt-box:latest .
-docker build -f Dockerfile.worker-sqlite -t alanwoods/nuxt-box-worker-sqlite:latest .
-```
-
-运维替换说明见 [`deploy/OPS-MIGRATION.md`](deploy/OPS-MIGRATION.md)。
