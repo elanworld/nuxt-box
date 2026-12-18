@@ -168,15 +168,15 @@ async function run() {
     }
     results.push(`GET ${normalizedBase}/api/tasks (EdDSA tasks:read) -> ${readListRes.status}`)
 
-    const readWriteDeniedRes = await fetch(`${base}/api/tasks`, {
+    const unauthWrite = await fetch(`${base}/api/tasks`, {
       method: 'POST',
-      headers: { ...readHeaders, 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: 'Should be forbidden' }),
     })
-    if (readWriteDeniedRes.status !== 403) {
-      throw new Error(`expected 403 for read-only POST, got ${readWriteDeniedRes.status}`)
+    if (unauthWrite.status !== 401) {
+      throw new Error(`expected 401 for POST without Gin assertion, got ${unauthWrite.status}`)
     }
-    results.push(`POST ${normalizedBase}/api/tasks (EdDSA tasks:read only) -> ${readWriteDeniedRes.status}`)
+    results.push(`POST ${normalizedBase}/api/tasks (without Gin assertion) -> ${unauthWrite.status}`)
 
     const fullToken = await mintEdDsaJwt('nuxt-box:access tasks:read tasks:write')
     const authHeaders = {

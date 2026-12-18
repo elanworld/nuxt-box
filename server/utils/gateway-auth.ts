@@ -6,11 +6,9 @@ import {
   type GatewayAuthRuntimeSettings,
 } from './config'
 import {
-  DEFAULT_UNDECLARED_API_SCOPES,
   isApiRequestPath,
   isStaticAssetPath,
   matchApiPermission,
-  PAGE_ACCESS_ALLOWED_SCOPES,
   stripBaseUrl,
   type ApiPermissionEntry,
 } from './api-permissions'
@@ -230,9 +228,6 @@ export async function verifyGatewayJwt(
   }
 
   const scopes = parseScopesFromPayload(payload)
-  if (scopes.length === 0) {
-    throw new GatewayAuthError('MISSING_SCOPE_CLAIM', 'Gateway JWT must contain authorization scope', 401)
-  }
 
   return {
     sub: typeof payload.sub === 'string' ? payload.sub : undefined,
@@ -360,50 +355,9 @@ export async function evaluateGatewayRequest(input: {
     }
   }
 
-  // Enforce authorization scopes
-  if (isApi) {
-    // Undeclared API endpoints are protected by default
-    const requiredScopes = matchedPermission
-      ? matchedPermission.requiredScopes
-      : DEFAULT_UNDECLARED_API_SCOPES
-
-    if (!hasRequiredScopes(authContext.scopes, requiredScopes, 'all')) {
-      return {
-        action: 'reject',
-        statusCode: 403,
-        code: 'INSUFFICIENT_SCOPE',
-        message: `Insufficient gateway token scope; required: ${requiredScopes.join(', ')}`,
-      }
-    }
-
-    return {
-      action: 'allow',
-      auth: authContext,
-      permission: matchedPermission,
-    }
-  }
-
-  // Page requests require at least one application access or read scope
-  if (!hasRequiredScopes(authContext.scopes, PAGE_ACCESS_ALLOWED_SCOPES, 'any')) {
-    if (input.appEntryUrl) {
-      return {
-        action: 'redirect',
-        statusCode: 302,
-        location: input.appEntryUrl,
-        reason: 'INSUFFICIENT_PAGE_SCOPE',
-      }
-    }
-    return {
-      action: 'reject',
-      statusCode: 403,
-      code: 'INSUFFICIENT_SCOPE',
-      message: 'Gateway token lacks page access scope',
-    }
-  }
-
   return {
     action: 'allow',
     auth: authContext,
-    permission: null,
+    permission: matchedPermission,
   }
 }

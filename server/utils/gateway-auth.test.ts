@@ -77,7 +77,7 @@ test('verifyGatewayJwt validates EdDSA signature, issuer, audience, expiry, and 
   await assert.rejects(() => verifyGatewayJwt(expired, settings))
 
   const noScope = await signEd({})
-  await assert.rejects(() => verifyGatewayJwt(noScope, settings))
+  assert.deepEqual((await verifyGatewayJwt(noScope, settings)).scopes, [])
 
   const unsignedHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString('base64url')
   const unsignedPayload = Buffer.from(
@@ -118,7 +118,7 @@ test('verifyGatewayJwt supports EdDSA public keys pasted as multiline PEM, escap
   }
 })
 
-test('production EdDSA config enforces 302/401/403, validates scopes, rejects HS256, and returns 503 for malformed key', async () => {
+test('production EdDSA accepts identity without scopes, rejects bad auth, and returns 503 for a malformed key', async () => {
   const { publicKey, privateKey } = await generateKeyPair('EdDSA')
   const spki = await exportSPKI(publicKey)
   const prodEnv = {
@@ -173,8 +173,8 @@ test('production EdDSA config enforces 302/401/403, validates scopes, rejects HS
   })
   assert.equal(healthPublic.action, 'allow')
 
-  const signEdDsa = (scope: string) =>
-    new SignJWT({ scope })
+  const signEdDsa = (scope?: string) =>
+    new SignJWT(scope ? { scope } : {})
       .setProtectedHeader({ alg: 'EdDSA', typ: 'JWT' })
       .setIssuer(TEST_ISSUER)
       .setAudience(TEST_AUDIENCE)
@@ -183,7 +183,7 @@ test('production EdDSA config enforces 302/401/403, validates scopes, rejects HS
       .setExpirationTime('5m')
       .sign(privateKey)
 
-  const accessToken = await signEdDsa('nuxt-box:access')
+  const accessToken = await signEdDsa()
   const pageOk = await evaluateGatewayRequest({
     method: 'GET',
     pathname: '/apps/nuxt-box/',
@@ -205,20 +205,7 @@ test('production EdDSA config enforces 302/401/403, validates scopes, rejects HS
   })
   assert.equal(readOk.action, 'allow')
 
-  const writeForbidden = await evaluateGatewayRequest({
-    method: 'POST',
-    pathname: '/apps/nuxt-box/api/tasks',
-    baseUrl: '/apps/nuxt-box/',
-    headerValue: `Bearer ${readToken}`,
-    appEntryUrl: TEST_ENTRY_URL,
-    env: prodEnv,
-  })
-  assert.equal(writeForbidden.action, 'reject')
-  if (writeForbidden.action === 'reject') {
-    assert.equal(writeForbidden.statusCode, 403)
-  }
-
-  const writeToken = await signEdDsa('tasks:write')
+  const writeToken = await signEdDsa()
   const writeOk = await evaluateGatewayRequest({
     method: 'POST',
     pathname: '/apps/nuxt-box/api/tasks',
