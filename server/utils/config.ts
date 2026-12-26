@@ -25,6 +25,18 @@ export function isProductionRuntime(): boolean {
   return process.env.NODE_ENV === 'production'
 }
 
+export function parseOptionalBoolean(raw?: string | null): boolean | undefined {
+  if (raw == null) return undefined
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === 'true' || normalized === '1' || normalized === 'yes' || normalized === 'on') {
+    return true
+  }
+  if (normalized === 'false' || normalized === '0' || normalized === 'no' || normalized === 'off') {
+    return false
+  }
+  return undefined
+}
+
 export function getAppBaseUrl(): string {
   if (process.env.NUXT_APP_BASE_URL) {
     return normalizeBaseUrl(process.env.NUXT_APP_BASE_URL)
@@ -40,18 +52,45 @@ export function getAppBaseUrl(): string {
   return DEFAULT_APP_BASE_URL
 }
 
-export function getDatabaseUrl(): string | undefined {
-  const fromEnv = process.env.DATABASE_URL?.trim()
+export interface CloudSqlConnectionConfig {
+  host: string
+  user: string
+  password: string
+  database: string
+}
+
+export type DatabaseTarget = 'cloudsql' | 'database-url' | 'dev-pglite' | 'missing-production-config'
+
+export function getCloudSqlConfig(
+  env?: Record<string, string | undefined>,
+): CloudSqlConnectionConfig | undefined {
+  const source = env ?? process.env
+  const host = source.SQL_HOST?.trim()
+  const user = source.SQL_USER?.trim()
+  const password = source.SQL_PASSWORD
+  const database = source.SQL_DB_NAME?.trim()
+  if (!host || !user || !password || !database) {
+    return undefined
+  }
+  return { host, user, password, database }
+}
+
+export function getDatabaseUrl(env?: Record<string, string | undefined>): string | undefined {
+  const source = env ?? process.env
+  const fromEnv = source.DATABASE_URL?.trim()
   if (fromEnv) {
     return fromEnv
   }
-  try {
-    const config = useRuntimeConfig()
-    const fromConfig = typeof config?.databaseUrl === 'string' ? config.databaseUrl.trim() : ''
-    return fromConfig || undefined
-  } catch {
-    return undefined
+  if (!env) {
+    try {
+      const config = useRuntimeConfig()
+      const fromConfig = typeof config?.databaseUrl === 'string' ? config.databaseUrl.trim() : ''
+      return fromConfig || undefined
+    } catch {
+      return undefined
+    }
   }
+  return undefined
 }
 
 export function getDatabaseSslConfig(
@@ -65,6 +104,40 @@ export function getDatabaseSslConfig(
 
 export function getDevTestDatabaseDir(): string {
   return '.data/dev-pglite'
+}
+
+export function resolveDatabaseTarget(env?: Record<string, string | undefined>): DatabaseTarget {
+  const source = env ?? process.env
+  const nodeEnv = source.NODE_ENV?.trim()
+  const isProd = nodeEnv === 'production'
+
+  if (!isProd && parseOptionalBoolean(source.DEV_FORCE_PGLITE) === true) {
+    return 'dev-pglite'
+  }
+
+  const cloudSql = getCloudSqlConfig(source)
+  const useIsolatedDevDb = shouldUseIsolatedDevDatabase(source)
+  const rawDatabaseUrl = getDatabaseUrl(env)
+  const usableDatabaseUrl = useIsolatedDevDb ? undefined : rawDatabaseUrl
+  const preferDatabaseUrl = parseOptionalBoolean(source.DB_PREFER_DATABASE_URL) === true
+
+  if (preferDatabaseUrl && usableDatabaseUrl) {
+    return 'database-url'
+  }
+
+  if (cloudSql) {
+    return 'cloudsql'
+  }
+
+  if (usableDatabaseUrl) {
+    return 'database-url'
+  }
+
+  if (isProd) {
+    return 'missing-production-config'
+  }
+
+  return 'dev-pglite'
 }
 
 export function validateEntryUrl(raw?: string | null): string | undefined {
@@ -162,7 +235,9 @@ function isPlaceholderEnvValue(key: string, value?: string): boolean {
 export function getGatewayAuthSettings(
   env?: Record<string, string | undefined>,
 ): GatewayAuthRuntimeSettings {
-  const isProd = (env ? env.NODE_ENV : process.env.NODE_ENV) === 'production'
+  const source = env ?? process.env
+  const nodeEnv = source.NODE_ENV?.trim()
+  const isProd = nodeEnv === 'production'
 
   let runtimePublicKey: string | undefined
   let runtimeAlgorithms: string | undefined
@@ -192,8 +267,16 @@ export function getGatewayAuthSettings(
     env ? env.GATEWAY_JWT_ALGORITHMS : (process.env.GATEWAY_JWT_ALGORITHMS || runtimeAlgorithms),
   )
 
+  const explicitDevPreview = parseOptionalBoolean(source.DEV_PREVIEW_AUTH)
   // Production MUST NEVER bypass gateway authentication under any circumstance.
-  const devPreviewAuthEnabled = !isProd && !jwtPublicKey
+  // In local/AI Studio development (NODE_ENV=development), enable dev preview auth by default
+  // unless explicitly disabled via DEV_PREVIEW_AUTH=false. In NODE_ENV=test, keep strict auth
+  // whenever GATEWAY_JWT_PUBLIC_KEY is configured.
+  const devPreviewAuthEnabled = isProd
+    ? false
+    : explicitDevPreview !== undefined
+      ? explicitDevPreview
+      : nodeEnv === 'development' || !jwtPublicKey
 
   return {
     jwtPublicKey,
@@ -203,4 +286,20 @@ export function getGatewayAuthSettings(
     clockToleranceSec: 30,
     devPreviewAuthEnabled,
   }
+}
+
+export function shouldUseIsolatedDevDatabase(
+  env?: Record<string, string | undefined>,
+): boolean {
+  const source = env ?? process.env
+  const nodeEnv = source.NODE_ENV?.trim()
+  if (nodeEnv === 'production') {
+    return false
+  }
+  const explicitRemoteDb = parseOptionalBoolean(source.DEV_USE_REMOTE_DB)
+  if (explicitRemoteDb === true) {
+    return false
+  }
+  const settings = getGatewayAuthSettings(env)
+  return nodeEnv === 'development' && settings.devPreviewAuthEnabled
 }

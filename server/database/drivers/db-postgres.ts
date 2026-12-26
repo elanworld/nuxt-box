@@ -4,12 +4,14 @@ import { Pool } from 'pg'
 import { drizzle as drizzlePg, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { drizzle as drizzlePglite, type PgliteDatabase } from 'drizzle-orm/pglite'
 import { PGlite } from '@electric-sql/pglite'
+import { createCloudSqlPool } from '../../../src/db/index'
 import * as schema from '../schema'
 import {
+  getCloudSqlConfig,
   getDatabaseSslConfig,
   getDatabaseUrl,
   getDevTestDatabaseDir,
-  isProductionRuntime,
+  resolveDatabaseTarget,
 } from '../../utils/config'
 import { runSafePostgresMigrations, type SqlExecutor } from '../migration-engine'
 
@@ -24,7 +26,7 @@ export interface ClassifiedDatabaseError {
 }
 
 interface DbRuntimeHandle {
-  mode: 'postgres' | 'dev-pglite'
+  mode: 'cloudsql' | 'postgres' | 'dev-pglite'
   db: AppPostgresDb
   executor: SqlExecutor
   close: () => Promise<void>
@@ -35,6 +37,7 @@ let handlePromise: Promise<DbRuntimeHandle> | null = null
 export function redactSensitiveText(input: string): string {
   return input
     .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://<REDACTED>')
+    .replace(/\/app\/cloudsql\/[^\s'"]+/gi, '/app/cloudsql/<REDACTED_INSTANCE>')
     .replace(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g, '<REDACTED_IP>')
     .replace(/([a-z0-9-]+\.)+(?!conf\b)[a-z]{2,}(?::\d+)?/gi, '<REDACTED_HOST>')
 }
@@ -58,11 +61,11 @@ export function classifyDatabaseError(err: unknown): ClassifiedDatabaseError {
     }
   }
 
-  if (lower.includes('database_url is required')) {
+  if (lower.includes('database_url is required') || lower.includes('database connection is required')) {
     return {
       category: 'config',
-      code: 'MISSING_DATABASE_URL',
-      reason: 'DATABASE_URL is not configured in production',
+      code: 'MISSING_DATABASE_CONFIG',
+      reason: 'Database connection (SQL_* or DATABASE_URL) is not configured in production',
     }
   }
 
@@ -122,18 +125,21 @@ export function classifyDatabaseError(err: unknown): ClassifiedDatabaseError {
 }
 
 async function initPostgresHandle(): Promise<DbRuntimeHandle> {
-  const databaseUrl = getDatabaseUrl()
+  const target = resolveDatabaseTarget()
 
-  if (databaseUrl) {
-    const ssl = getDatabaseSslConfig(databaseUrl)
-    const pool = new Pool({
-      connectionString: databaseUrl,
-      ssl,
-      max: 10,
-      idleTimeoutMillis: 30_000,
-      connectionTimeoutMillis: 10_000,
-    })
+  if (target === 'cloudsql') {
+    const cloudSqlConfig = getCloudSqlConfig()
+    if (!cloudSqlConfig) {
+      throw createError({
+        statusCode: 503,
+        statusMessage: 'Database connection is required in production',
+      })
+    }
 
+    // Cloud SQL uses discrete SQL_* parameters via pg.Pool Object Method.
+    // Keep connection strictly lazy (no eager SELECT 1 probe or startup DDL, since
+    // runtime SQL_USER is data read/write only and Developer Edition scales to zero).
+    const pool = createCloudSqlPool(cloudSqlConfig)
     const executor: SqlExecutor = {
       async query<T extends Record<string, unknown> = Record<string, unknown>>(
         sqlText: string,
@@ -144,31 +150,9 @@ async function initPostgresHandle(): Promise<DbRuntimeHandle> {
       },
     }
 
-    // Verify connectivity/TLS/auth first before running migrations so errors classify cleanly
-    try {
-      await executor.query('SELECT 1 AS ok')
-    } catch (err) {
-      await pool.end().catch(() => {})
-      const classified = classifyDatabaseError(err)
-      console.error(`[db] Connection failed (${classified.category}/${classified.code}): ${classified.reason}`)
-      throw err
-    }
-
-    try {
-      await runSafePostgresMigrations(executor, {
-        failOnDangerous: false,
-      })
-    } catch (err) {
-      await pool.end().catch(() => {})
-      const tagged = Object.assign(err instanceof Error ? err : new Error(String(err)), { phase: 'migration' })
-      const classified = classifyDatabaseError(tagged)
-      console.error(`[db] Auto-migration failed (${classified.category}/${classified.code}): ${classified.reason}`)
-      throw tagged
-    }
-
     const db = drizzlePg(pool, { schema })
     return {
-      mode: 'postgres',
+      mode: 'cloudsql',
       db,
       executor,
       close: async () => {
@@ -177,17 +161,76 @@ async function initPostgresHandle(): Promise<DbRuntimeHandle> {
     }
   }
 
-  // Production MUST strictly require DATABASE_URL and never fall back to an embedded DB.
-  const runtimeNodeEnv = process.env['NODE_ENV']
-  const allowIsolatedTestDb = runtimeNodeEnv === 'development' || runtimeNodeEnv === 'test'
-  if (isProductionRuntime() && !allowIsolatedTestDb) {
+  if (target === 'database-url') {
+    const databaseUrl = getDatabaseUrl()
+    if (databaseUrl) {
+      const ssl = getDatabaseSslConfig(databaseUrl)
+      const pool = new Pool({
+        connectionString: databaseUrl,
+        ssl,
+        max: 10,
+        idleTimeoutMillis: 30_000,
+        connectionTimeoutMillis: 10_000,
+      })
+
+      pool.on('error', (err) => {
+        const classified = classifyDatabaseError(err)
+        console.error(`[db] Idle pool error (${classified.category}/${classified.code}): ${classified.reason}`)
+      })
+
+      const executor: SqlExecutor = {
+        async query<T extends Record<string, unknown> = Record<string, unknown>>(
+          sqlText: string,
+          params?: unknown[],
+        ) {
+          const result = await pool.query(sqlText, params)
+          return { rows: result.rows as T[] }
+        },
+      }
+
+      // Verify connectivity/TLS/auth first before running migrations so errors classify cleanly
+      try {
+        await executor.query('SELECT 1 AS ok')
+      } catch (err) {
+        await pool.end().catch(() => {})
+        const classified = classifyDatabaseError(err)
+        console.error(`[db] Connection failed (${classified.category}/${classified.code}): ${classified.reason}`)
+        throw err
+      }
+
+      try {
+        await runSafePostgresMigrations(executor, {
+          failOnDangerous: false,
+        })
+      } catch (err) {
+        await pool.end().catch(() => {})
+        const tagged = Object.assign(err instanceof Error ? err : new Error(String(err)), { phase: 'migration' })
+        const classified = classifyDatabaseError(tagged)
+        console.error(`[db] Auto-migration failed (${classified.category}/${classified.code}): ${classified.reason}`)
+        throw tagged
+      }
+
+      const db = drizzlePg(pool, { schema })
+      return {
+        mode: 'postgres',
+        db,
+        executor,
+        close: async () => {
+          await pool.end()
+        },
+      }
+    }
+  }
+
+  // Production MUST strictly require Cloud SQL (SQL_*) or DATABASE_URL and never fall back to PGlite.
+  if (target === 'missing-production-config') {
     throw createError({
       statusCode: 503,
-      statusMessage: 'DATABASE_URL is required in production',
+      statusMessage: 'Database connection is required in production',
     })
   }
 
-  // Development / AI Studio preview isolated PostgreSQL test database (PGlite WASM)
+  // Development / test fallback isolated PostgreSQL database (PGlite WASM)
   const dataDir = getDevTestDatabaseDir()
   if (dataDir !== 'memory://') {
     mkdirSync(dataDir, { recursive: true })

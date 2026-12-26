@@ -180,6 +180,15 @@ test('pauseStoredTimerSnapshot freezes running snapshots only for the matching t
   })
 })
 
+test('shouldAutoStartAfterRestore starts fresh or paused timers on explicit focus entry without breaking reload or expiry', () => {
+  assert.equal(timerState.shouldAutoStartAfterRestore(true, 'none', false), true)
+  assert.equal(timerState.shouldAutoStartAfterRestore(true, 'paused', false), true)
+  assert.equal(timerState.shouldAutoStartAfterRestore(true, 'running', true), false)
+  assert.equal(timerState.shouldAutoStartAfterRestore(true, 'expired', false), false)
+  assert.equal(timerState.shouldAutoStartAfterRestore(false, 'none', false), false)
+  assert.equal(timerState.shouldAutoStartAfterRestore(false, 'paused', false), false)
+})
+
 test.after(async () => {
   delete globalThis.window
 })

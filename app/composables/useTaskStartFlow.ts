@@ -73,7 +73,7 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
     try {
       switchedPausedPrevious = await pausePreviousFocusIfNeeded(task.id)
       await markStarted(task.id)
-      setCadenceTarget({ id: task.id, title: task.title, status: 'doing' }, true)
+      setCadenceTarget({ id: task.id, title: task.title, status: 'doing' }, true, { autoStart: true })
       await onAfterStart?.()
     } catch (e) {
       if (switchedPausedPrevious) {
@@ -96,7 +96,7 @@ export function useTaskStartFlow(onAfterStart?: () => void | Promise<void>) {
     let switchedPausedPrevious: { id: string; title: string } | null = null
     try {
       switchedPausedPrevious = await pausePreviousFocusIfNeeded(task.id)
-      setCadenceTarget({ id: task.id, title: task.title, status: task.status })
+      setCadenceTarget({ id: task.id, title: task.title, status: task.status }, false, { autoStart: true })
       if (switchedPausedPrevious) {
         await onAfterStart?.()
       }

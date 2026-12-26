@@ -40,6 +40,7 @@ export interface CadenceWorkspaceProps {
   onLibraryEnterPaused?: (
     payload: import('../composables/useCadenceWorkspace').LibraryEnterPausedPayload
   ) => void | Promise<void>;
+  shouldAutoStartOnReady?: () => boolean;
 }
 
 const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
@@ -60,6 +61,7 @@ const props = withDefaults(defineProps<CadenceWorkspaceProps>(), {
   onFocusRoundComplete: undefined,
   onLibraryFocusStart: undefined,
   onLibraryEnterPaused: undefined,
+  shouldAutoStartOnReady: undefined,
 });
 
 const SECTION_LABELS: Record<NavSection, string> = {
@@ -87,6 +89,7 @@ const {
   pendingTasks,
   todaySummary,
   statusNotice,
+  isHydrated,
   timer,
   ambientSound,
   toggleTheme,
@@ -110,9 +113,16 @@ const {
   onFocusRoundComplete: props.onFocusRoundComplete,
   onLibraryFocusStart: props.onLibraryFocusStart,
   onLibraryEnterPaused: props.onLibraryEnterPaused,
+  shouldAutoStartOnReady: props.shouldAutoStartOnReady,
 });
 
 defineExpose({
+  isReady: () => isHydrated.value,
+  startTimer: () => {
+    if (!timer.isRunning.value) {
+      timer.start();
+    }
+  },
   pauseTimer: () => {
     if (timer.isRunning.value) {
       timer.pause({ emitPause: false });

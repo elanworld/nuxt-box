@@ -112,6 +112,15 @@ export function restoreSnapshot(
   }
 }
 
+export function shouldAutoStartAfterRestore(
+  autoStartRequested: boolean,
+  restoredKind: RestoredTimer['kind'],
+  isRunning: boolean,
+): boolean {
+  if (!autoStartRequested || isRunning) return false;
+  return restoredKind === 'none' || restoredKind === 'paused';
+}
+
 export function clearTimerSnapshot(storageKey: string) {
   if (typeof window === 'undefined') return;
   try {

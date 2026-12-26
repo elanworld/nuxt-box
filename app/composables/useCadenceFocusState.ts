@@ -43,6 +43,8 @@ export function useCadenceFocusState() {
   const cadenceSyncVersion = useState<number>('task_library_cadence_sync_version', () => 0)
   const cadenceMutationVersion = useState<number>('task_library_cadence_mutation_version', () => 0)
   const cadenceExternalPauseVersion = useState<number>('task_library_cadence_pause_version', () => 0)
+  const cadenceAutoStartVersion = useState<number>('task_library_cadence_autostart_version', () => 0)
+  const cadencePendingAutoStartTaskId = useState<string | null>('task_library_cadence_autostart_task_id', () => null)
 
   const inFocus = computed(() => cadenceTarget.value !== null && cadencePanelOpen.value)
 
@@ -50,9 +52,16 @@ export function useCadenceFocusState() {
     cadenceMutationVersion.value += 1
   }
 
+  function consumePendingAutoStart(taskId: string): boolean {
+    if (cadencePendingAutoStartTaskId.value !== taskId) return false
+    cadencePendingAutoStartTaskId.value = null
+    return true
+  }
+
   function setCadenceTarget(
     target: CadenceFocusTarget & { status?: string },
     resetTimer = false,
+    options?: { autoStart?: boolean },
   ) {
     activateFocusTarget(cadenceTarget.value?.id ?? null, target, resetTimer)
     cadenceTarget.value = { id: target.id, title: target.title }
@@ -60,16 +69,24 @@ export function useCadenceFocusState() {
     if (target.status === 'paused' && !resetTimer) {
       pauseStoredTimerSnapshot(target.id, Date.now())
     }
+    if (options?.autoStart) {
+      cadencePendingAutoStartTaskId.value = target.id
+      cadenceAutoStartVersion.value += 1
+    } else {
+      cadencePendingAutoStartTaskId.value = null
+    }
     cadencePanelOpen.value = true
   }
 
   function hideCadencePanel() {
     dismissFocusPanel(cadenceTarget.value)
+    cadencePendingAutoStartTaskId.value = null
     cadencePanelOpen.value = false
   }
 
   function clearCadenceTarget(onlyIfTaskId?: string) {
     if (!terminateFocusTarget(cadenceTarget.value?.id ?? null, onlyIfTaskId)) return
+    cadencePendingAutoStartTaskId.value = null
     cadencePanelOpen.value = false
     cadenceTarget.value = null
     cadenceTargetStatus.value = null
@@ -164,7 +181,9 @@ export function useCadenceFocusState() {
     cadenceSyncVersion,
     cadenceMutationVersion,
     cadenceExternalPauseVersion,
+    cadenceAutoStartVersion,
     markCadenceMutation,
+    consumePendingAutoStart,
     setCadenceTarget,
     hideCadencePanel,
     clearCadenceTarget,

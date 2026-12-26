@@ -10,6 +10,10 @@ const dryRun = args.has('--dry-run')
 const confirmDangerous = args.has('--confirm-dangerous')
 
 async function main() {
+  const sqlHost = process.env.SQL_HOST?.trim()
+  const sqlDbName = process.env.SQL_DB_NAME?.trim()
+  const sqlAdminUser = process.env.SQL_ADMIN_USER?.trim()
+  const sqlAdminPassword = process.env.SQL_ADMIN_PASSWORD
   const databaseUrl = getDatabaseUrl()
 
   if (confirmDangerous && process.env.CONFIRM_DANGEROUS_MIGRATIONS !== 'true') {
@@ -22,7 +26,24 @@ async function main() {
   let executor: SqlExecutor
   let close: () => Promise<void>
 
-  if (databaseUrl) {
+  if (sqlHost && sqlDbName && sqlAdminUser && sqlAdminPassword) {
+    const pool = new Pool({
+      host: sqlHost,
+      user: sqlAdminUser,
+      password: sqlAdminPassword,
+      database: sqlDbName,
+      ssl: false,
+    })
+    executor = {
+      async query<T extends Record<string, unknown> = Record<string, unknown>>(sqlText: string, params?: unknown[]) {
+        const res = await pool.query(sqlText, params)
+        return { rows: res.rows as T[] }
+      },
+    }
+    close = async () => {
+      await pool.end()
+    }
+  } else if (databaseUrl) {
     const pool = new Pool({
       connectionString: databaseUrl,
       ssl: getDatabaseSslConfig(databaseUrl),
@@ -38,7 +59,7 @@ async function main() {
     }
   } else {
     if (isProductionRuntime()) {
-      console.error('DATABASE_URL is required in production.')
+      console.error('SQL_* or DATABASE_URL is required in production.')
       process.exit(1)
     }
     const dir = getDevTestDatabaseDir()

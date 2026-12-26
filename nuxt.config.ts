@@ -47,12 +47,20 @@ export default defineNuxtConfig({
         { property: 'og:title', content: '任务库' },
         { property: 'og:description', content: 'Nuxt 4 + PostgreSQL 任务库与专注节律服务' },
       ],
+      link: [
+        { rel: 'preconnect', href: 'https://fonts.googleapis.com' },
+        { rel: 'preconnect', href: 'https://fonts.gstatic.com', crossorigin: '' },
+        {
+          rel: 'stylesheet',
+          href: 'https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap',
+        },
+      ],
     },
   },
   runtimeConfig: {
-    databaseUrl: process.env.DATABASE_URL || '',
+    databaseUrl: '',
     appEntryUrl: process.env.APP_ENTRY_URL || DEFAULT_APP_ENTRY_URL,
-    gatewayJwtPublicKey: process.env.GATEWAY_JWT_PUBLIC_KEY || '',
+    gatewayJwtPublicKey: '',
     gatewayJwtAlgorithms: process.env.GATEWAY_JWT_ALGORITHMS || 'EdDSA',
     gatewayJwtIssuer: process.env.GATEWAY_JWT_ISSUER || 'https://www.xianneng.top',
     gatewayJwtAudience: process.env.GATEWAY_JWT_AUDIENCE || 'nuxt-box',

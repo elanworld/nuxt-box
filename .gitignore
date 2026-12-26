@@ -11,4 +11,5 @@ data
 !.env.example
 wrangler.toml
 .wrangler
+.playwright-cli
 /dist/

@@ -15,7 +15,10 @@ import {
 } from '../services/cadenceRepository';
 import { useAmbientSound } from './useAmbientSound';
 import { useFocusTimer } from './useFocusTimer';
-import { TASK_LIBRARY_TIMER_STORAGE_KEY } from '../utils/timerPersistence';
+import {
+  shouldAutoStartAfterRestore,
+  TASK_LIBRARY_TIMER_STORAGE_KEY,
+} from '../utils/timerPersistence';
 import {
   flashDocumentTitle,
   notifyPhaseComplete,
@@ -48,6 +51,7 @@ export interface UseCadenceWorkspaceOptions {
   onFocusRoundComplete?: (payload: FocusRoundCompletePayload) => void | Promise<void>;
   onLibraryFocusStart?: () => void | Promise<void>;
   onLibraryEnterPaused?: (payload: LibraryEnterPausedPayload) => void | Promise<void>;
+  shouldAutoStartOnReady?: () => boolean;
 }
 
 export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
@@ -267,7 +271,11 @@ export function useCadenceWorkspace(options: UseCadenceWorkspaceOptions = {}) {
       activeTaskId.value = firstPending ? firstPending.id : null;
     }
     isHydrated.value = true;
-    timer.restorePersistedState();
+    const restoredKind = timer.restorePersistedState();
+    const shouldAutoStart = Boolean(options.shouldAutoStartOnReady?.());
+    if (shouldAutoStartAfterRestore(shouldAutoStart, restoredKind, timer.isRunning.value)) {
+      timer.start();
+    }
   });
 
   onUnmounted(() => {

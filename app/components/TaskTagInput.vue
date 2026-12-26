@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { Plus, X } from 'lucide-vue-next'
+
 const tags = defineModel<string[]>({ required: true })
 const draft = defineModel<string>('draft', { required: true })
 
@@ -18,85 +20,47 @@ function onEnter(event: KeyboardEvent) {
 </script>
 
 <template>
-  <fieldset class="tag-field">
-    <legend>标签（选填）</legend>
-    <ul v-if="tags.length" class="chips" aria-label="已添加的标签">
-      <li v-for="tag in tags" :key="tag">
-        <span>{{ tag }}</span>
-        <button type="button" :aria-label="`移除标签 ${tag}`" @click="tags = tags.filter((item) => item !== tag)">
-          ×
+  <fieldset class="min-w-0 m-0 p-0 border-0 space-y-2">
+    <legend class="text-xs font-medium text-slate-600 dark:text-slate-400 p-0">
+      标签（选填）
+    </legend>
+
+    <ul v-if="tags.length" class="flex flex-wrap gap-1.5 list-none m-0 p-0" aria-label="已添加的标签">
+      <li
+        v-for="tag in tags"
+        :key="tag"
+        class="inline-flex items-center gap-1 max-w-full rounded-md bg-slate-100 dark:bg-slate-800 px-2 py-1 text-xs font-medium text-slate-700 dark:text-slate-200"
+      >
+        <span class="break-all">#{{ tag }}</span>
+        <button
+          type="button"
+          :aria-label="`移除标签 ${tag}`"
+          class="inline-flex items-center justify-center rounded p-0.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-100 hover:bg-slate-200/70 dark:hover:bg-slate-700 transition-colors cursor-pointer"
+          @click="tags = tags.filter((item) => item !== tag)"
+        >
+          <X class="w-3 h-3" aria-hidden="true" />
         </button>
       </li>
     </ul>
-    <div class="input-row">
-      <input v-model="draft" type="text" aria-label="输入标签" placeholder="输入标签后按回车" @keydown.enter="onEnter" />
-      <button type="button" :disabled="!draft.trim()" @click="addTag">添加标签</button>
+
+    <div class="flex items-center gap-2">
+      <input
+        v-model="draft"
+        type="text"
+        aria-label="输入标签"
+        placeholder="输入标签后按回车添加"
+        class="flex-1 min-w-0 h-10 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:border-blue-600 dark:focus:border-blue-500 focus:ring-2 focus:ring-blue-600/20 transition-colors"
+        @keydown.enter="onEnter"
+      />
+      <button
+        type="button"
+        :disabled="!draft.trim()"
+        class="inline-flex items-center gap-1.5 h-10 px-3.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        @click="addTag"
+      >
+        <Plus class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span>添加标签</span>
+      </button>
     </div>
   </fieldset>
 </template>
-
-<style scoped>
-.tag-field {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-legend {
-  padding: 0;
-  margin-bottom: 0.35rem;
-  font-size: 0.9rem;
-}
-
-.chips, .input-row {
-  display: flex;
-  gap: 0.4rem;
-}
-
-.chips {
-  flex-wrap: wrap;
-  padding: 0;
-  margin: 0 0 0.4rem;
-  list-style: none;
-}
-
-.chips li {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 0.1rem 0.4rem 0.1rem 0.55rem;
-}
-
-.input-row input, button {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 0.4rem 0.55rem;
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-}
-
-.input-row input {
-  flex: 1;
-  min-width: 0;
-}
-
-button {
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-button:disabled {
-  opacity: 0.55;
-}
-
-.chips button {
-  border: 0;
-  padding: 0.1rem 0.3rem;
-}
-</style>

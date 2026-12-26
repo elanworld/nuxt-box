@@ -93,11 +93,11 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     }
   };
 
-  const restorePersistedState = () => {
-    if (hasRestoredPersistence) return;
+  const restorePersistedState = (): ReturnType<typeof restoreSnapshot>['kind'] => {
+    if (hasRestoredPersistence) return isRunning.value ? 'running' : 'none';
     hasRestoredPersistence = true;
     const restored = loadSnapshot();
-    if (restored.kind === 'none') return;
+    if (restored.kind === 'none') return 'none';
 
     mode.value = restored.snapshot.mode;
     secondsLeft.value = restored.snapshot.secondsLeft;
@@ -114,6 +114,7 @@ export function useFocusTimer(options: UseFocusTimerOptions = {}) {
     } else {
       saveSnapshot();
     }
+    return restored.kind;
   };
 
   const stopInterval = () => {

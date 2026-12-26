@@ -7,8 +7,15 @@ import {
   hasRequiredScopes,
   verifyGatewayJwt,
 } from './gateway-auth'
-import { getAppBaseUrl, getGatewayAuthSettings, normalizeBaseUrl } from './config'
-import { classifyDatabaseError } from '../database/drivers/db-postgres'
+import {
+  getAppBaseUrl,
+  getCloudSqlConfig,
+  getGatewayAuthSettings,
+  normalizeBaseUrl,
+  resolveDatabaseTarget,
+  shouldUseIsolatedDevDatabase,
+} from './config'
+import { classifyDatabaseError, redactSensitiveText } from '../database/drivers/db-postgres'
 
 const TEST_ISSUER = 'https://www.xianneng.top'
 const TEST_AUDIENCE = 'nuxt-box'
@@ -251,6 +258,91 @@ test('production EdDSA accepts identity without scopes, rejects bad auth, and re
     assert.equal(badKeyRes.statusCode, 503)
     assert.equal(badKeyRes.code, 'GATEWAY_KEY_INVALID')
   }
+
+  // Production MUST ignore DEV_PREVIEW_AUTH=true and never isolate DB
+  const prodOverrideAttempt = { ...prodEnv, DEV_PREVIEW_AUTH: 'true' }
+  assert.equal(getGatewayAuthSettings(prodOverrideAttempt).devPreviewAuthEnabled, false)
+  assert.equal(shouldUseIsolatedDevDatabase(prodOverrideAttempt), false)
+  const prodOverrideUnauth = await evaluateGatewayRequest({
+    method: 'GET',
+    pathname: '/apps/nuxt-box/',
+    baseUrl: '/apps/nuxt-box/',
+    headerValue: null,
+    appEntryUrl: TEST_ENTRY_URL,
+    env: prodOverrideAttempt,
+  })
+  assert.equal(prodOverrideUnauth.action, 'redirect')
+})
+
+test('development preview auth works without gateway header, still validates provided tokens, and isolates local DB by default', async () => {
+  const { publicKey } = await generateKeyPair('EdDSA')
+  const spki = await exportSPKI(publicKey)
+  const devEnv = {
+    NODE_ENV: 'development',
+    GATEWAY_JWT_PUBLIC_KEY: spki,
+    GATEWAY_JWT_ALGORITHMS: 'EdDSA',
+    GATEWAY_JWT_ISSUER: TEST_ISSUER,
+    GATEWAY_JWT_AUDIENCE: TEST_AUDIENCE,
+  }
+
+  // Default in NODE_ENV=development enables dev preview auth AND isolates DB
+  assert.equal(getGatewayAuthSettings(devEnv).devPreviewAuthEnabled, true)
+  assert.equal(shouldUseIsolatedDevDatabase(devEnv), true)
+  assert.equal(shouldUseIsolatedDevDatabase({ ...devEnv, DEV_USE_REMOTE_DB: 'true' }), false)
+
+  const pageRes = await evaluateGatewayRequest({
+    method: 'GET',
+    pathname: '/apps/nuxt-box/',
+    baseUrl: '/apps/nuxt-box/',
+    headerValue: null,
+    appEntryUrl: TEST_ENTRY_URL,
+    env: devEnv,
+  })
+  assert.equal(pageRes.action, 'allow')
+  if (pageRes.action === 'allow') {
+    assert.equal(pageRes.auth?.isDevPreviewToken, true)
+    assert.equal(pageRes.auth?.sub, 'dev-preview-user')
+  }
+
+  const apiRes = await evaluateGatewayRequest({
+    method: 'GET',
+    pathname: '/apps/nuxt-box/api/tasks',
+    baseUrl: '/apps/nuxt-box/',
+    headerValue: null,
+    appEntryUrl: TEST_ENTRY_URL,
+    env: devEnv,
+  })
+  assert.equal(apiRes.action, 'allow')
+
+  // If a caller explicitly sends an invalid gateway token in dev, it is still rejected
+  const badHeaderRes = await evaluateGatewayRequest({
+    method: 'GET',
+    pathname: '/apps/nuxt-box/api/tasks',
+    baseUrl: '/apps/nuxt-box/',
+    headerValue: 'Bearer invalid.jwt.token',
+    appEntryUrl: TEST_ENTRY_URL,
+    env: devEnv,
+  })
+  assert.equal(badHeaderRes.action, 'reject')
+
+  // Explicit DEV_PREVIEW_AUTH=false restores strict redirect/401 in development
+  const strictDevEnv = { ...devEnv, DEV_PREVIEW_AUTH: 'false' }
+  assert.equal(getGatewayAuthSettings(strictDevEnv).devPreviewAuthEnabled, false)
+  assert.equal(shouldUseIsolatedDevDatabase(strictDevEnv), false)
+  const strictPage = await evaluateGatewayRequest({
+    method: 'GET',
+    pathname: '/apps/nuxt-box/',
+    baseUrl: '/apps/nuxt-box/',
+    headerValue: null,
+    appEntryUrl: TEST_ENTRY_URL,
+    env: strictDevEnv,
+  })
+  assert.equal(strictPage.action, 'redirect')
+
+  // NODE_ENV=test with GATEWAY_JWT_PUBLIC_KEY keeps strict auth for automated smoke tests
+  const testEnv = { ...devEnv, NODE_ENV: 'test' }
+  assert.equal(getGatewayAuthSettings(testEnv).devPreviewAuthEnabled, false)
+  assert.equal(shouldUseIsolatedDevDatabase(testEnv), false)
 })
 
 test('normalizeBaseUrl migrates legacy /task-library/ to /apps/nuxt-box/ while preserving /', () => {
@@ -294,4 +386,84 @@ test('classifyDatabaseError distinguishes TLS, network, auth, and migration erro
   )
   assert.equal(migration.category, 'migration')
   assert.equal(migration.code, '42P07')
+
+  const redactedSocket = redactSensitiveText('connect ENOENT /app/cloudsql/my-proj:us-east1:ai-studio-123/.s.PGSQL.5432')
+  assert.ok(!redactedSocket.includes('my-proj'))
+  assert.ok(redactedSocket.includes('/app/cloudsql/<REDACTED_INSTANCE>'))
+})
+
+test('resolveDatabaseTarget prioritizes Cloud SQL, supports DB_PREFER_DATABASE_URL rollback, and preserves dev PGlite fallback', () => {
+  const cloudSqlEnv = {
+    SQL_HOST: '/app/cloudsql/proj:us-east1:inst',
+    SQL_USER: 'app_user',
+    SQL_PASSWORD: 'secret',
+    SQL_DB_NAME: 'cloud_sql_production_database',
+  }
+
+  assert.ok(getCloudSqlConfig(cloudSqlEnv))
+  assert.equal(getCloudSqlConfig({ ...cloudSqlEnv, SQL_PASSWORD: '' }), undefined)
+
+  // Production prefers Cloud SQL over DATABASE_URL by default
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'production',
+      ...cloudSqlEnv,
+      DATABASE_URL: 'postgresql://user:pass@old-db.example.com:5432/tasks',
+    }),
+    'cloudsql',
+  )
+
+  // Explicit rollback flag switches back to DATABASE_URL without code changes
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'production',
+      ...cloudSqlEnv,
+      DATABASE_URL: 'postgresql://user:pass@old-db.example.com:5432/tasks',
+      DB_PREFER_DATABASE_URL: 'true',
+    }),
+    'database-url',
+  )
+
+  // Production ignores DEV_FORCE_PGLITE=true and fails closed if no DB config exists
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'production',
+      ...cloudSqlEnv,
+      DEV_FORCE_PGLITE: 'true',
+    }),
+    'cloudsql',
+  )
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'production',
+      DEV_FORCE_PGLITE: 'true',
+    }),
+    'missing-production-config',
+  )
+
+  // Development uses Cloud SQL development DB when bound, while still isolating external DATABASE_URL
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'development',
+      ...cloudSqlEnv,
+      SQL_DB_NAME: 'cloud_sql_development_database',
+      DATABASE_URL: 'postgresql://user:pass@old-db.example.com:5432/tasks',
+    }),
+    'cloudsql',
+  )
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'development',
+      DATABASE_URL: 'postgresql://user:pass@old-db.example.com:5432/tasks',
+    }),
+    'dev-pglite',
+  )
+  assert.equal(
+    resolveDatabaseTarget({
+      NODE_ENV: 'development',
+      ...cloudSqlEnv,
+      DEV_FORCE_PGLITE: 'true',
+    }),
+    'dev-pglite',
+  )
 })

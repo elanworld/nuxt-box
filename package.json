@@ -8,6 +8,7 @@
     "build:node-image": "docker build -f Dockerfile -t nuxt-box:verify .",
     "start": "node .output/server/index.mjs",
     "dev": "nuxt dev --host 0.0.0.0 --port 3000",
+    "dev:strict": "DEV_PREVIEW_AUTH=false nuxt dev --host 0.0.0.0 --port 3000",
     "preview": "nuxt preview",
     "postinstall": "nuxt prepare",
     "db:generate": "drizzle-kit generate",
